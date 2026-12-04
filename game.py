@@ -375,8 +375,18 @@ class Game:
             self.say("You feel stronger! Level %d." % self.level, 'good')
 
     def check_pickup(self):
-        it = self.item_at(self.px, self.py)
-        if it is None:
+        here = [it for it in self.items
+                if (it['x'], it['y']) == (self.px, self.py)]
+        for it in here:
+            self._pickup(it)
+
+    def boss_alive(self):
+        return any(MONSTER_TYPES[m['kind']].get('boss') for m in self.monsters)
+
+    def _pickup(self, it):
+        if it['kind'] == 'amulet' and self.boss_alive():
+            self.say("The amulet is bound by the lich's will. Destroy it!",
+                     'warn')
             return
         if it['kind'] == 'potion' and self.potions >= MAX_POTIONS:
             self.say("A potion. Your pack is full.")
@@ -467,13 +477,14 @@ class Game:
                     'awake' if m['awake'] else 'asleep')
             it = self.item_at(x, y)
             if it is not None:
+                on = ' (on the stairs)' if self.tiles[y][x] == '>' else ''
                 return {
                     'potion': "A potion: heals %d HP." % potion_heal(self.max_hp),
                     'whetstone': "A whetstone: +1 Dmg, permanent.",
                     'charm': "A charm: +2 max HP, permanent.",
                     'dagger': "A dagger: t throws it.",
-                    'amulet': "The Amulet! Take it to win.",
-                }[it['kind']]
+                    'amulet': "The Amulet! Kill the lich, then take it.",
+                }[it['kind']][:-1] + on + '.'
         t = self.tiles[y][x]
         what = {'#': "A wall.", '>': "Stairs down."}.get(t, "Floor.")
         return what if (x, y) in self.visible else what[:-1] + " (remembered)."
@@ -514,7 +525,12 @@ class Game:
             self.kills += 1
             self.say("You kill the %s! +%d xp" % (m['kind'], m['xp']), 'kill')
             self.gain_xp(m['xp'])
+            if MONSTER_TYPES[m['kind']].get('boss'):
+                self.say("The lich's hold on the amulet breaks!", 'good')
+                self.check_pickup()   # already standing on it? take it
             return
+        # Getting hit wakes anything up, even from beyond its wake radius.
+        m['awake'], m['tx'], m['ty'], m['lost'] = True, self.px, self.py, 0
         self.say("%s the %s for %d (%d/%d left)."
                  % (who, m['kind'], dmg, m['hp'], m['max_hp']))
         if m['splits'] and m['hp'] >= SPLIT_MIN_HP:
@@ -649,13 +665,14 @@ class Game:
                 if not self._sees_player(m, m['wake']):
                     continue
                 m['awake'] = True
+                m['lost'] = 0
                 if m['hidden']:
                     self.say("You feel watched...", 'warn')
                 else:
                     self.say("The %s notices you!" % m['kind'], 'warn')
             # Awake: chases what it can see (FOV range), else your last
             # known spot; gives up after LOSE_TRACK_TURNS out of sight.
-            if self._sees_player(m, FOV_RADIUS):
+            if self._sees_player(m, max(FOV_RADIUS, m['wake'])):
                 m['tx'], m['ty'], m['lost'] = self.px, self.py, 0
             else:
                 m['lost'] += 1
@@ -738,7 +755,7 @@ def tile_glyph(g, x, y):
         ch, col = '.', COL_FLOOR_VIS if vis else COL_FLOOR_MEM
     if vis:
         it = g.item_at(x, y)
-        if it is not None:
+        if it is not None and t != '>':   # stairs stay visible under items
             ch, col = ITEM_TYPES[it['kind']], COL_ITEM[it['kind']]
         m = g.monster_at(x, y)
         if m is not None and g.can_see_monster(m):
@@ -754,7 +771,7 @@ def help_pages(g):
     page1 = [
         'DEPTHS OF THE DEAD: how to play (1/2)         any key: next',
         '',
-        'Goal    Reach depth %d and take the Amulet (") from its lich.'
+        'Goal    Reach depth %d, destroy the lich, take the Amulet (").'
         % FINAL_DEPTH,
         'Move    hjkl or arrows, yubn diagonals. Walk into a foe to',
         '        attack it. Step onto > to go one depth deeper.',
@@ -776,7 +793,8 @@ def help_pages(g):
         '        )  dagger     t + direction throws it %d tiles for'
         % THROW_RANGE,
         '                      your Dmg; walk over it to pick it up',
-        '        "  amulet     take it on depth %d to win' % FINAL_DEPTH,
+        '        "  amulet     depth %d: kill the lich, then take it'
+        % FINAL_DEPTH,
         '',
         'Seed    %d  (replay this dungeon with --seed %d)' % (g.seed, g.seed),
     ]
@@ -879,7 +897,7 @@ class Terminal:
                 ch2 = self.msvcrt.getwch()
                 return {'H': 'up', 'P': 'down', 'K': 'left',
                         'M': 'right'}.get(ch2)
-            return ch
+            return 'esc' if ch == '\x1b' else ch
         # Read the raw fd, not sys.stdin: sys.stdin's text buffer can hold
         # bytes that select() can't see, which drops arrow keys and makes
         # fast keypresses wait until the next key arrives.
@@ -893,7 +911,8 @@ class Terminal:
                 if seq[:1] == '[':
                     return {'A': 'up', 'B': 'down', 'C': 'right',
                             'D': 'left'}.get(seq[1:2])
-            return None
+                return None
+            return 'esc'   # a bare Esc, nothing following it
         return ch
 
     def render(self, g, look=None):
@@ -915,7 +934,7 @@ class Terminal:
         # leftovers of the longer one drawn there last frame.
         out.append('\x1b[K\n')
         if look is not None:
-            msgs = [('Look: direction keys move, x or Enter exits.', 'info'),
+            msgs = [('Look: direction keys move; x, Enter or Esc exits.', 'info'),
                     (g.describe(*look), 'good')]
         else:
             msgs = ([('', 'info')] * 2 + g.msgs)[-2:]
@@ -1354,7 +1373,7 @@ def test_throw_dagger():
     g.monsters += [near, far]
     d0 = g.daggers
     assert g.throw(1, 0) is True
-    assert near['hp'] == near['max_hp'] - g.p_dmg or near not in g.monsters
+    assert near['hp'] == near['max_hp'] - g.p_dmg, 'dagger missed'
     assert far['hp'] == far['max_hp'], 'dagger flew past the first monster'
     assert g.daggers == d0 - 1
     assert g.item_at(5, 10)['kind'] == 'dagger', 'dagger not on the floor'
@@ -1373,7 +1392,9 @@ def test_throw_dagger():
     g.try_move(1, 0)
     g.try_move(1, 0)
     g.try_move(1, 0)
-    assert g.daggers == 1 and g.score == score0, 'dagger pickup scored'
+    # both throws ended on (5, 10); both daggers come back, no score
+    assert g.daggers == 2, 'daggers not recovered: %d' % g.daggers
+    assert g.score == score0, 'dagger pickup scored'
 
 
 def test_describe():
@@ -1393,6 +1414,79 @@ def test_describe():
     assert g.describe(3, 9) == 'A wall.'
     g.visible = set()
     assert g.describe(3, 10) == 'Floor (remembered).'
+
+
+def test_hit_wakes_monster():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    r = g._make_monster('rat', 8, 10)    # 6 away; wake radius 4
+    r['hp'] = 20                         # survive the hit
+    g.monsters.append(r)
+    g.throw(1, 0)
+    assert r['awake'] and (r['tx'], r['ty']) == (2, 10), 'hit did not wake'
+
+
+def test_big_wake_radius_stays_awake():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 30)
+    g.px, g.py = 2, 10
+    lich = g._make_monster('lich', 11, 10)   # 9 away: past FOV, in wake
+    g.monsters.append(lich)
+    notices = 0
+    for _ in range(10):
+        n = len(g.msgs)
+        g.monsters_turn()
+        notices += sum(1 for t, _ in g.msgs[n:] if 'notices' in t)
+        g.msgs = g.msgs[-4:]
+    assert lich['awake'] and notices == 1, 'lich flip-flopped (%d)' % notices
+
+
+def test_archer_range_and_melee():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    a = g._make_monster('archer', 8, 10)     # 6 away, range 5
+    a['awake'], a['tx'], a['ty'] = True, 2, 10
+    g.monsters.append(a)
+    hp0 = g.hp
+    g.monsters_turn()
+    assert g.hp == hp0 and a['x'] == 7, 'archer shot beyond its range'
+    a['x'] = 3                               # adjacent: melee
+    g.monsters_turn()
+    assert g.hp == hp0 - a['dmg'] and g.msgs[-1][0].startswith('The archer hits')
+
+
+def test_amulet_bound_until_lich_dies():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    g.items.append({'kind': 'amulet', 'x': 3, 'y': 10})
+    lich = g._make_monster('lich', 4, 10)
+    g.monsters.append(lich)
+    g.try_move(1, 0)
+    assert not g.won and g.item_at(3, 10), 'took the amulet past the lich'
+    lich['hp'] = 1
+    g.try_move(1, 0)                         # kill it while standing on it
+    assert g.won, 'killing the lich did not release the amulet'
+
+
+def test_two_items_one_tile():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    g.potions = MAX_POTIONS
+    g.items += [{'kind': 'potion', 'x': 3, 'y': 10},
+                {'kind': 'dagger', 'x': 3, 'y': 10}]
+    d0 = g.daggers
+    g.try_move(1, 0)
+    assert g.daggers == d0 + 1, 'dagger under a potion was not picked up'
+    assert g.item_at(3, 10)['kind'] == 'potion'
+    g.tiles[10][5] = '>'
+    g.items.append({'kind': 'dagger', 'x': 5, 'y': 10})
+    g.compute_fov()
+    assert tile_glyph(g, 5, 10)[0] == '>', 'item hid the stairs'
+    assert g.describe(5, 10) == 'A dagger: t throws it (on the stairs).'
 
 
 def test_regen():
@@ -1515,6 +1609,7 @@ def test_final_depth_and_win():
             'seed %d: lich not beside the amulet' % seed
         assert (a['x'], a['y']) in g.flood_reachable(), \
             'seed %d: amulet unreachable' % seed
+    g.monsters = [m for m in g.monsters if m['kind'] != 'lich']  # slain
     score0 = g.score
     g.px, g.py = a['x'], a['y']
     g.check_pickup()
@@ -1599,6 +1694,13 @@ def run_tests():
         ('shades hidden until adjacent', test_shade_hidden_until_adjacent),
         ('throwing daggers', test_throw_dagger),
         ('look mode descriptions', test_describe),
+        ('a hit wakes a sleeping monster', test_hit_wakes_monster),
+        ('wake radius past FOV: no flip-flop',
+         test_big_wake_radius_stays_awake),
+        ('archer range limit and melee', test_archer_range_and_melee),
+        ('amulet bound until the lich dies',
+         test_amulet_bound_until_lich_dies),
+        ('two items on one tile; stairs under items', test_two_items_one_tile),
         ('monster attacks and moves diagonally',
          test_monster_diagonal_attack_and_move),
         ('levels have extra loop tunnels', test_levels_have_loops),
@@ -1715,7 +1817,7 @@ def look_mode(game, term):
             dx, dy = MOVES[k]
             x = min(W - 1, max(0, x + dx))
             y = min(H - 1, max(0, y + dy))
-        elif k in ('x', '\n', '\r', 'q'):
+        elif k in ('x', '\n', '\r', 'q', 'esc'):
             return
 
 

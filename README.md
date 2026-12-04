@@ -1,8 +1,8 @@
 # Depths of the Dead
 
 A small terminal roguelike in one Python file, standard library only. Fight
-your way down eight procedurally generated depths and take the Amulet from the
-lich that guards it. Permadeath.
+your way down eight procedurally generated depths, destroy the lich and take
+the Amulet it guards. Permadeath.
 
 ```
 ##.......#.## ####       ########
@@ -42,7 +42,7 @@ macOS and Linux. Windows has a code path but hasn't been tested.
 | `q` | quit (the run is still scored) |
 
 Step onto `>` to go one depth deeper. Monsters get tougher each depth. On
-depth 8 there are no stairs: take the Amulet (`"`) to win.
+depth 8 there are no stairs: kill the lich, then take the Amulet (`"`) to win.
 
 Monsters only notice you if they can see you, and they give up after a few
 turns out of sight, so you can back away from a fight. Sleeping monsters are
@@ -58,7 +58,7 @@ drawn dim. You regain 1 HP every 5 turns.
 | `W` | wraith | hits hard, sometimes moves twice |
 | `a` | archer | shoots from up to 5 tiles away |
 | `S` | shade | invisible until it's next to you |
-| `L` | lich | guards the Amulet on depth 8 |
+| `L` | lich | binds the Amulet on depth 8 until it's destroyed |
 
 ## Items
 
@@ -68,7 +68,7 @@ drawn dim. You regain 1 HP every 5 turns.
 | `/` | whetstone | +1 damage, permanent |
 | `*` | charm | +2 max HP, permanent |
 | `)` | dagger | carry up to 5; `t` throws one; pick it back up |
-| `"` | amulet | depth 8 only: take it to win |
+| `"` | amulet | depth 8: kill the lich, then take it to win |
 
 ## High scores
 
