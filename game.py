@@ -40,6 +40,7 @@ LOSE_TRACK_TURNS = 5   # turns out of sight before a monster gives up
 REGEN_TURNS = 5        # you regain 1 HP every this many turns
 FINAL_DEPTH = 8        # no stairs here: the amulet and its lich instead
 WIN_BONUS = 250
+SPLIT_MIN_HP = 4       # slimes left with less than this don't split
 
 MONSTER_TYPES = {
     # fast: chance of a bonus step after moving.
@@ -50,6 +51,15 @@ MONSTER_TYPES = {
                    fast=0.0,  slow=True),
     'wraith': dict(glyph='W', hp=9,  dmg=6, xp=18, wake=8, flee=False,
                    fast=0.25, slow=False),
+    # splits: a hit that leaves >= SPLIT_MIN_HP splits off a copy.
+    'slime':  dict(glyph='s', hp=12, dmg=2, xp=4,  wake=4, flee=False,
+                   fast=0.0,  slow=False, splits=True),
+    # ranged: shoots you from up to this many tiles when it can see you.
+    'archer': dict(glyph='a', hp=8,  dmg=3, xp=14, wake=7, flee=False,
+                   fast=0.0,  slow=False, ranged=5),
+    # hidden: you only see it when it's next to you, or just after a hit.
+    'shade':  dict(glyph='S', hp=10, dmg=5, xp=16, wake=5, flee=False,
+                   fast=0.0,  slow=False, hidden=True),
     # boss: never in the random spawn pool; placed only on FINAL_DEPTH.
     'lich':   dict(glyph='L', hp=30, dmg=5, xp=100, wake=10, flee=False,
                    fast=0.0,  slow=False, boss=True),
@@ -73,11 +83,13 @@ def kinds_at(depth):
     """Spawn pool for a depth. Repeats weight the odds."""
     kinds = ['rat']
     if depth >= 2:
-        kinds += ['orc']
+        kinds += ['orc', 'slime']
     if depth >= 3:
-        kinds += ['orc', 'wraith']
+        kinds += ['orc', 'wraith', 'archer']
+    if depth >= 4:
+        kinds += ['shade']
     if depth >= 5:
-        kinds += ['wraith']
+        kinds += ['wraith', 'archer', 'shade']
     return kinds
 
 
@@ -258,7 +270,11 @@ class Game:
                 'fast': base['fast'], 'slow': base['slow'], 'tick': False,
                 'awake': False,
                 'tx': x, 'ty': y,   # where it last saw the player
-                'lost': 0}          # turns since it last saw the player
+                'lost': 0,          # turns since it last saw the player
+                'splits': base.get('splits', False),
+                'ranged': base.get('ranged', 0),
+                'hidden': base.get('hidden', False),
+                'revealed_until': -1}   # hidden monsters show up to this turn
 
     # ---- queries ---------------------------------------------------------
 
@@ -407,17 +423,7 @@ class Game:
             return False
         m = self.monster_at(nx, ny)
         if m is not None:
-            m['hp'] -= self.p_dmg
-            self.flash.add((nx, ny))
-            if m['hp'] <= 0:
-                self.monsters.remove(m)
-                self.kills += 1
-                self.say("You kill the %s! +%d xp" % (m['kind'], m['xp']),
-                         'kill')
-                self.gain_xp(m['xp'])
-            else:
-                self.say("You hit the %s for %d (%d/%d left)."
-                         % (m['kind'], self.p_dmg, m['hp'], m['max_hp']))
+            self._hit_monster(m, self.p_dmg)
             return True
         self.px, self.py = nx, ny
         self.check_pickup()
@@ -427,6 +433,52 @@ class Game:
             self.say("You descend to depth %d." % self.depth)
             self._gen_level()
         return True
+
+    def _hit_monster(self, m, dmg, who='You hit'):
+        """Player damage to m: flash, reveal, kill + XP, or a slime split."""
+        m['hp'] -= dmg
+        self.flash.add((m['x'], m['y']))
+        m['revealed_until'] = self.turns + 1   # a hit shade shows this turn
+        if m['hp'] <= 0:
+            self.monsters.remove(m)
+            self.kills += 1
+            self.say("You kill the %s! +%d xp" % (m['kind'], m['xp']), 'kill')
+            self.gain_xp(m['xp'])
+            return
+        self.say("%s the %s for %d (%d/%d left)."
+                 % (who, m['kind'], dmg, m['hp'], m['max_hp']))
+        if m['splits'] and m['hp'] >= SPLIT_MIN_HP:
+            self._split(m)
+
+    def _split(self, m):
+        """Move half of m's HP into a copy on a free neighbouring tile."""
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1),
+                       (1, 1), (-1, -1), (1, -1), (-1, 1)):
+            if self._can_walk_to(m, dx, dy):
+                half = m['hp'] // 2
+                m['hp'] -= half
+                c = self._make_monster(m['kind'], m['x'] + dx, m['y'] + dy)
+                c['hp'], c['max_hp'] = half, m['max_hp']
+                c['awake'], c['tx'], c['ty'] = True, self.px, self.py
+                self.monsters.append(c)
+                self.say("The %s splits in two!" % m['kind'], 'warn')
+                return
+
+    def can_see_monster(self, m):
+        """In your field of view, and for hidden kinds also next to you or
+        just hit."""
+        if (m['x'], m['y']) not in self.visible:
+            return False
+        if not m['hidden']:
+            return True
+        near = max(abs(self.px - m['x']), abs(self.py - m['y'])) <= 1
+        return near or self.turns <= m['revealed_until']
+
+    def _hurt_player(self, m, verb):
+        self.hp -= m['dmg']
+        self.killer = m['kind']
+        self.flash.add((self.px, self.py))
+        self.say("The %s %s you for %d." % (m['kind'], verb, m['dmg']), 'hurt')
 
     def _can_walk_to(self, m, dx, dy):
         nx, ny = m['x'] + dx, m['y'] + dy
@@ -443,11 +495,7 @@ class Game:
         nx, ny = m['x'] + dx, m['y'] + dy
         if (nx, ny) == (self.px, self.py):
             if allow_attack:
-                self.hp -= m['dmg']
-                self.killer = m['kind']
-                self.flash.add((self.px, self.py))
-                self.say("The %s hits you for %d." % (m['kind'], m['dmg']),
-                         'hurt')
+                self._hurt_player(m, 'hits')
             return True
         if self._can_walk_to(m, dx, dy):
             m['x'], m['y'] = nx, ny
@@ -496,6 +544,11 @@ class Game:
                     return
             # cornered: fall through and behave normally
 
+        if m['ranged'] and self._sees_player(m, m['ranged']):
+            if max(abs(self.px - m['x']), abs(self.py - m['y'])) > 1:
+                self._hurt_player(m, 'shoots')
+                return   # shooting is its whole turn; adjacent, it melees
+
         if m['slow']:
             m['tick'] = not m['tick']
             adjacent = max(abs(self.px - m['x']), abs(self.py - m['y'])) <= 1
@@ -526,7 +579,10 @@ class Game:
                 if not self._sees_player(m, m['wake']):
                     continue
                 m['awake'] = True
-                self.say("The %s notices you!" % m['kind'], 'warn')
+                if m['hidden']:
+                    self.say("You feel watched...", 'warn')
+                else:
+                    self.say("The %s notices you!" % m['kind'], 'warn')
             # Awake: chases what it can see (FOV range), else your last
             # known spot; gives up after LOSE_TRACK_TURNS out of sight.
             if self._sees_player(m, FOV_RADIUS):
@@ -568,7 +624,8 @@ COL_WALL_MEM = 238
 COL_STAIR_VIS = 226
 COL_STAIR_MEM = 100
 COL_PLAYER = 230
-COL_MON = {'rat': 173, 'orc': 208, 'wraith': 51, 'lich': 135}
+COL_MON = {'rat': 173, 'orc': 208, 'wraith': 51, 'lich': 135,
+           'slime': 70, 'archer': 179, 'shade': 99}
 COL_ITEM = {'potion': 196, 'whetstone': 250, 'charm': 201, 'amulet': 226}
 COL_HP_OK = 71
 COL_HP_LOW = 178
@@ -613,7 +670,7 @@ def tile_glyph(g, x, y):
         if it is not None:
             ch, col = ITEM_TYPES[it['kind']], COL_ITEM[it['kind']]
         m = g.monster_at(x, y)
-        if m is not None:
+        if m is not None and g.can_see_monster(m):
             ch = m['glyph']
             col = COL_MON[m['kind']] if m['awake'] else COL_MON_ASLEEP
         if (x, y) == (g.px, g.py):
@@ -675,10 +732,16 @@ def help_pages(g):
             notes.append('sometimes moves twice')
         if base['slow']:
             notes.append('slow, can be outrun')
+        if base.get('splits'):
+            notes.append('splits when hit')
+        if base.get('ranged'):
+            notes.append('shoots up to %d tiles' % base['ranged'])
+        if base.get('hidden'):
+            notes.append('unseen until adjacent')
         page2.append('        %s  %-8s %3d  %3d  %s'
                      % (base['glyph'], kind, hp, dmg, ', '.join(notes)))
     in_view = ['%s %d/%d' % (m['kind'], m['hp'], m['max_hp'])
-               for m in g.monsters if (m['x'], m['y']) in g.visible]
+               for m in g.monsters if g.can_see_monster(m)]
     page2.append('')
     page2.append(('In view ' + (', '.join(in_view) or 'no foes'))[:W - 1])
     return [page1, page2]
@@ -1144,6 +1207,61 @@ def test_slow_orc():
     assert g.hp == hp0 - 2 * m['dmg'], 'slow orc skipped an attack'
 
 
+def test_slime_splits():
+    g = _blank_game()
+    for y in range(8, 13):
+        _carve_row(g, y, 1, 20)
+    g.px, g.py = 5, 10
+    m = g._make_monster('slime', 6, 10)
+    m['hp'] = 10
+    g.monsters.append(m)
+    g.try_move(1, 0)                     # 4 dmg leaves 6: splits 3 + 3
+    assert len(g.monsters) == 2, 'slime did not split'
+    assert sorted(x['hp'] for x in g.monsters) == [3, 3]
+    g.try_move(1, 0)                     # 3 - 4: dies, no split
+    assert len(g.monsters) == 1, 'small slime split or survived'
+    small = g.monsters[0]
+    small['hp'] = SPLIT_MIN_HP + g.p_dmg - 1   # left with 3 after a hit
+    g.px, g.py = small['x'] - 1, small['y']
+    g.try_move(1, 0)
+    assert len(g.monsters) == 1, 'slime under SPLIT_MIN_HP split'
+
+
+def test_archer_shoots_with_line_of_sight():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    a = g._make_monster('archer', 6, 10)  # 4 away, range 5
+    a['awake'] = True
+    g.monsters.append(a)
+    hp0 = g.hp
+    g.monsters_turn()
+    assert g.hp == hp0 - a['dmg'] and a['x'] == 6, 'archer did not shoot'
+    assert g.killer == 'archer'
+    g.tiles[10][4] = '#'                 # block the line
+    g.hp = hp0
+    g.monsters_turn()
+    assert g.hp == hp0, 'archer shot through a wall'
+
+
+def test_shade_hidden_until_adjacent():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    s = g._make_monster('shade', 5, 10)
+    g.monsters.append(s)
+    g.compute_fov()
+    assert not g.can_see_monster(s), 'shade visible at range'
+    assert tile_glyph(g, 5, 10)[0] == '.', 'shade drawn at range'
+    s['x'] = 3
+    assert g.can_see_monster(s) and tile_glyph(g, 3, 10)[0] == 'S'
+    g.try_move(1, 0)                     # hit it
+    s['x'] = 6                           # it slips away, same turn
+    assert g.can_see_monster(s), 'hit shade should show this turn'
+    g.turns += 2
+    assert not g.can_see_monster(s), 'shade stayed revealed'
+
+
 def test_regen():
     g = _blank_game()
     _carve_row(g, 10, 1, 5)
@@ -1342,6 +1460,10 @@ def run_tests():
          test_stealth_wake_and_lose_track),
         ('HP regen', test_regen),
         ('slow orcs move every other turn', test_slow_orc),
+        ('slimes split on non-lethal hits', test_slime_splits),
+        ('archers shoot only with line of sight',
+         test_archer_shoots_with_line_of_sight),
+        ('shades hidden until adjacent', test_shade_hidden_until_adjacent),
         ('monster attacks and moves diagonally',
          test_monster_diagonal_attack_and_move),
         ('levels have extra loop tunnels', test_levels_have_loops),
