@@ -10,6 +10,8 @@ Controls:
   h/j/k/l or arrow keys (plus y/u/b/n diagonals) : move / bump-attack
   . or space                                      : wait a turn
   d                                               : drink a potion
+  t then a direction                              : throw a dagger
+  x                                               : look around (no turn)
   q                                               : quit (the run is still scored)
   Stepping onto '>' takes stairs to the next depth. Permadeath applies.
   High scores are kept in ~/.depths_scores.json.
@@ -41,6 +43,9 @@ REGEN_TURNS = 5        # you regain 1 HP every this many turns
 FINAL_DEPTH = 8        # no stairs here: the amulet and its lich instead
 WIN_BONUS = 250
 SPLIT_MIN_HP = 4       # slimes left with less than this don't split
+START_DAGGERS = 2
+MAX_DAGGERS = 5
+THROW_RANGE = 6
 
 MONSTER_TYPES = {
     # fast: chance of a bonus step after moving.
@@ -71,8 +76,9 @@ ITEM_TYPES = {
     'whetstone': '/',
     'charm':     '*',
     'amulet':    '"',
+    'dagger':    ')',
 }
-RANDOM_ITEMS = ['potion', 'whetstone', 'charm']   # the amulet is placed, not rolled
+RANDOM_ITEMS = ['potion', 'whetstone', 'charm', 'dagger']  # never the amulet
 
 
 def sign(v):
@@ -130,6 +136,7 @@ class Game:
         self.rooms = []
         self.links = []      # (room index, room index) pairs joined by tunnels
         self.potions = 0
+        self.daggers = START_DAGGERS
         self.turns = 0       # player turns taken; drives HP regen
         self.flash = set()   # tiles hit this turn; the renderer highlights them
         self.killer = None   # kind of the last monster that hit the player
@@ -374,7 +381,15 @@ class Game:
         if it['kind'] == 'potion' and self.potions >= MAX_POTIONS:
             self.say("A potion. Your pack is full.")
             return   # stays on the floor to come back for
+        if it['kind'] == 'dagger' and self.daggers >= MAX_DAGGERS:
+            self.say("A dagger. You can't carry more.")
+            return
         self.items.remove(it)
+        if it['kind'] == 'dagger':   # no score: thrown daggers come back
+            self.daggers += 1
+            self.say("You pick up a dagger (%d/%d)."
+                     % (self.daggers, MAX_DAGGERS), 'good')
+            return
         self.score += 3
         if it['kind'] == 'potion':
             self.potions += 1
@@ -407,6 +422,61 @@ class Game:
         self.say("You drink a potion. +%d HP." % (self.hp - before), 'good')
         self.check_pickup()   # a slot just freed: grab a potion underfoot
         return True
+
+    def throw(self, dx, dy):
+        """Throw a dagger up to THROW_RANGE tiles. It hits the first monster
+        in line, or stops before a wall, and lands where it stopped.
+        Returns True if it used a turn."""
+        self.flash = set()
+        if self.daggers == 0:
+            self.say("You have no daggers.")
+            return False
+        x, y = self.px, self.py
+        target = None
+        for _ in range(THROW_RANGE):
+            nx, ny = x + dx, y + dy
+            if not (0 <= nx < W and 0 <= ny < H) or self.tiles[ny][nx] == '#':
+                break
+            x, y = nx, ny
+            target = self.monster_at(x, y)
+            if target is not None:
+                break
+        if (x, y) == (self.px, self.py):
+            self.say("There's a wall right there.")
+            return False
+        self.daggers -= 1
+        self.items.append({'kind': 'dagger', 'x': x, 'y': y})
+        if target is not None:
+            self._hit_monster(target, self.p_dmg, 'Your dagger hits')
+        else:
+            self.say("Your dagger clatters to the floor.")
+        return True
+
+    def describe(self, x, y):
+        """One line about a tile, for look mode. Only says what you know."""
+        if (x, y) == (self.px, self.py):
+            return "You. HP %d/%d, Dmg %d." % (self.hp, self.max_hp, self.p_dmg)
+        if (x, y) not in self.seen:
+            return "Unexplored."
+        if (x, y) in self.visible:
+            m = self.monster_at(x, y)
+            if m is not None and self.can_see_monster(m):
+                return "%s, %d/%d HP, hits for %d, %s." % (
+                    with_article(m['kind']).capitalize(), m['hp'],
+                    m['max_hp'], m['dmg'],
+                    'awake' if m['awake'] else 'asleep')
+            it = self.item_at(x, y)
+            if it is not None:
+                return {
+                    'potion': "A potion: heals %d HP." % potion_heal(self.max_hp),
+                    'whetstone': "A whetstone: +1 Dmg, permanent.",
+                    'charm': "A charm: +2 max HP, permanent.",
+                    'dagger': "A dagger: t throws it.",
+                    'amulet': "The Amulet! Take it to win.",
+                }[it['kind']]
+        t = self.tiles[y][x]
+        what = {'#': "A wall.", '>': "Stairs down."}.get(t, "Floor.")
+        return what if (x, y) in self.visible else what[:-1] + " (remembered)."
 
     def wait(self):
         """Skip a turn. Returns True (waiting always uses the turn)."""
@@ -626,7 +696,8 @@ COL_STAIR_MEM = 100
 COL_PLAYER = 230
 COL_MON = {'rat': 173, 'orc': 208, 'wraith': 51, 'lich': 135,
            'slime': 70, 'archer': 179, 'shade': 99}
-COL_ITEM = {'potion': 196, 'whetstone': 250, 'charm': 201, 'amulet': 226}
+COL_ITEM = {'potion': 196, 'whetstone': 250, 'charm': 201, 'amulet': 226,
+            'dagger': 252}
 COL_HP_OK = 71
 COL_HP_LOW = 178
 COL_HP_CRIT = 160
@@ -687,20 +758,24 @@ def help_pages(g):
         % FINAL_DEPTH,
         'Move    hjkl or arrows, yubn diagonals. Walk into a foe to',
         '        attack it. Step onto > to go one depth deeper.',
-        'Keys    . or space wait   d drink   ? this help   q quit',
+        'Keys    . wait  d drink  t throw  x look  ? help  q quit',
         '',
         'You     HP %d/%d   Dmg %d   Level %d   XP %d/%d'
         % (g.hp, g.max_hp, g.p_dmg, g.level, g.xp, g.xp_next),
         '        Every hit you land does Dmg damage. Kills give XP.',
         '        Level up: +4 max HP, +1 Dmg and heals 10 HP.',
         '        You regain 1 HP every %d turns.' % REGEN_TURNS,
-        'Pack    Potions %d/%d. Potions are the only thing you carry.'
-        % (g.potions, MAX_POTIONS),
+        'Pack    Potions %d/%d, daggers %d/%d (status bar: !%d )%d).'
+        % (g.potions, MAX_POTIONS, g.daggers, MAX_DAGGERS, g.potions,
+           g.daggers),
         '',
         'Items   !  potion     goes in your pack; d heals %d HP'
         % potion_heal(g.max_hp),
         '        /  whetstone  +1 Dmg, permanent',
         '        *  charm      +2 max HP, permanent',
+        '        )  dagger     t + direction throws it %d tiles for'
+        % THROW_RANGE,
+        '                      your Dmg; walk over it to pick it up',
         '        "  amulet     take it on depth %d to win' % FINAL_DEPTH,
         '',
         'Seed    %d  (replay this dungeon with --seed %d)' % (g.seed, g.seed),
@@ -754,11 +829,12 @@ def status_lines(g):
     filled = max(0, min(bar_len, g.hp * bar_len // g.max_hp))
     bar = '#' * filled + '-' * (bar_len - filled)
     return [
-        ' Depth %d/%d   HP [%s%s\x1b[0m] %d/%d   Dmg %d   Potions %d/%d'
+        ' Depth %d/%d   HP [%s%s\x1b[0m] %d/%d   Dmg %d'
         % (g.depth, FINAL_DEPTH, fg(hp_color(g.hp, g.max_hp)), bar, g.hp,
-           g.max_hp, g.p_dmg, g.potions, MAX_POTIONS),
-        ' Level %d   XP %d/%d   Score %d   ? help'
-        % (g.level, g.xp, g.xp_next, g.score),
+           g.max_hp, g.p_dmg),
+        ' Level %d   XP %d/%d   Pack %s!%d %s)%d\x1b[0m   Score %d   ? help'
+        % (g.level, g.xp, g.xp_next, fg(COL_ITEM['potion']), g.potions,
+           fg(COL_ITEM['dagger']), g.daggers, g.score),
     ]
 
 
@@ -820,13 +896,16 @@ class Terminal:
             return None
         return ch
 
-    def render(self, g):
+    def render(self, g, look=None):
+        """Draw the map, messages and status. With look=(x, y), show the
+        look cursor there and describe the tile instead of the messages."""
         out = ['\x1b[H']
         for y in range(H):
             row = []
             for x in range(W):
                 ch, col = tile_glyph(g, x, y)
-                if (x, y) in g.visible and (x, y) in g.flash:   # reverse video
+                if (x, y) == look or (
+                        (x, y) in g.visible and (x, y) in g.flash):  # reverse
                     row.append('%s\x1b[7m%s\x1b[27m' % (fg(col), ch))
                 else:
                     row.append('%s%s' % (fg(col), ch))
@@ -835,7 +914,11 @@ class Terminal:
         # \x1b[K clears the rest of each line, so a shorter line never shows
         # leftovers of the longer one drawn there last frame.
         out.append('\x1b[K\n')
-        msgs = ([('', 'info')] * 2 + g.msgs)[-2:]
+        if look is not None:
+            msgs = [('Look: direction keys move, x or Enter exits.', 'info'),
+                    (g.describe(*look), 'good')]
+        else:
+            msgs = ([('', 'info')] * 2 + g.msgs)[-2:]
         for text, kind in msgs:
             out.append('%s%s\x1b[0m\x1b[K\n' % (fg(COL_MSG[kind]), text[:W - 1]))
 
@@ -1262,6 +1345,56 @@ def test_shade_hidden_until_adjacent():
     assert not g.can_see_monster(s), 'shade stayed revealed'
 
 
+def test_throw_dagger():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    near = g._make_monster('rat', 5, 10)
+    far = g._make_monster('rat', 7, 10)
+    g.monsters += [near, far]
+    d0 = g.daggers
+    assert g.throw(1, 0) is True
+    assert near['hp'] == near['max_hp'] - g.p_dmg or near not in g.monsters
+    assert far['hp'] == far['max_hp'], 'dagger flew past the first monster'
+    assert g.daggers == d0 - 1
+    assert g.item_at(5, 10)['kind'] == 'dagger', 'dagger not on the floor'
+    g.monsters = []
+    g.tiles[10][6] = '#'
+    assert g.throw(1, 0) is True
+    assert g.item_at(5, 10) is not None and g.item_at(6, 10) is None
+    g.tiles[10][3] = '#'                 # wall right next to you
+    n = g.daggers
+    assert g.throw(1, 0) is False and g.daggers == n, 'wasted a throw'
+    g.daggers = 0
+    assert g.throw(-1, 0) is False, 'threw with no daggers'
+    # picking daggers back up refills the pack but scores nothing
+    g.tiles[10][3] = '.'
+    score0 = g.score
+    g.try_move(1, 0)
+    g.try_move(1, 0)
+    g.try_move(1, 0)
+    assert g.daggers == 1 and g.score == score0, 'dagger pickup scored'
+
+
+def test_describe():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    g.seen = set()
+    m = g._make_monster('orc', 4, 10)
+    g.monsters.append(m)
+    g.items.append({'kind': 'charm', 'x': 6, 'y': 10})
+    assert g.describe(30, 3) == 'Unexplored.'
+    g.compute_fov()
+    assert g.describe(2, 10).startswith('You.')
+    assert g.describe(4, 10) == 'An orc, %d/%d HP, hits for %d, asleep.' % (
+        m['hp'], m['max_hp'], m['dmg']), g.describe(4, 10)
+    assert g.describe(6, 10).startswith('A charm')
+    assert g.describe(3, 9) == 'A wall.'
+    g.visible = set()
+    assert g.describe(3, 10) == 'Floor (remembered).'
+
+
 def test_regen():
     g = _blank_game()
     _carve_row(g, 10, 1, 5)
@@ -1357,7 +1490,7 @@ def test_status_fits_late_game():
     g = Game(1)
     g.depth, g.hp, g.max_hp, g.p_dmg = FINAL_DEPTH, 120, 120, 20
     g.level, g.xp, g.xp_next, g.score = 12, 300, 360, 99999
-    g.potions = MAX_POTIONS
+    g.potions, g.daggers = MAX_POTIONS, MAX_DAGGERS
     for line in status_lines(g):
         plain = re.sub(r'\x1b\[[0-9;]*m', '', line)
         assert len(plain) <= W, 'status too wide (%d): %r' % (len(plain), plain)
@@ -1464,6 +1597,8 @@ def run_tests():
         ('archers shoot only with line of sight',
          test_archer_shoots_with_line_of_sight),
         ('shades hidden until adjacent', test_shade_hidden_until_adjacent),
+        ('throwing daggers', test_throw_dagger),
+        ('look mode descriptions', test_describe),
         ('monster attacks and moves diagonally',
          test_monster_diagonal_attack_and_move),
         ('levels have extra loop tunnels', test_levels_have_loops),
@@ -1540,8 +1675,13 @@ def play(game, term):
                 term.wait_key()
             sys.stdout.write('\x1b[2J')
             continue
+        if key == 'x':
+            look_mode(game, term)
+            continue
         acted = False
-        if key in MOVES:
+        if key == 't':
+            acted = throw_prompt(game, term)
+        elif key in MOVES:
             acted = game.try_move(*MOVES[key])
         elif key == 'd':
             acted = game.drink()
@@ -1549,6 +1689,34 @@ def play(game, term):
             acted = game.wait()
         if acted and not game.won:   # taking the amulet ends the run at once
             game.end_turn()
+
+
+def throw_prompt(game, term):
+    """Ask for a direction and throw. Returns True if a turn was used."""
+    if game.daggers == 0:
+        game.say("You have no daggers.")
+        return False
+    game.say("Throw which way? Direction key, or any other key to cancel.")
+    term.render(game)
+    k = term.wait_key()
+    if k in MOVES:
+        return game.throw(*MOVES[k])
+    game.say("Never mind.")
+    return False
+
+
+def look_mode(game, term):
+    """Move a cursor over the map and describe tiles. Uses no turn."""
+    x, y = game.px, game.py
+    while True:
+        term.render(game, look=(x, y))
+        k = term.wait_key()
+        if k in MOVES:
+            dx, dy = MOVES[k]
+            x = min(W - 1, max(0, x + dx))
+            y = min(H - 1, max(0, y + dy))
+        elif k in ('x', '\n', '\r', 'q'):
+            return
 
 
 def game_over(game, term, outcome, seeded):
