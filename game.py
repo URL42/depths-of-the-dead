@@ -3,13 +3,16 @@
 DEPTHS OF THE DEAD — a single-file terminal roguelike.
 
 Run:            python3 game.py
+Replay a map:   python3 game.py --seed 12345
 Run self-tests: python3 game.py --test
 
 Controls:
   h/j/k/l or arrow keys (plus y/u/b/n diagonals) : move / bump-attack
   . or space                                      : wait a turn
-  q                                               : quit
+  d                                               : drink a potion
+  q                                               : quit (the run is still scored)
   Stepping onto '>' takes stairs to the next depth. Permadeath applies.
+  High scores are kept in ~/.depths_scores.json.
 
 Architecture:
   - Pure rules (Game): dungeon generation, movement, combat, FOV, XP.
@@ -17,6 +20,8 @@ Architecture:
   - Terminal I/O lives in the Terminal class and main(), guarded by os checks.
 """
 
+import argparse
+import json
 import os
 import sys
 import math
@@ -30,6 +35,7 @@ import time
 W = 64            # map width
 H = 22            # map height
 FOV_RADIUS = 8
+MAX_POTIONS = 3
 
 MONSTER_TYPES = {
     # kind:      glyph  hp  dmg  xp  wake  flee?  fast-chance
@@ -50,10 +56,33 @@ def sign(v):
     return (v > 0) - (v < 0)
 
 
+def kinds_at(depth):
+    """Spawn pool for a depth. Repeats weight the odds."""
+    kinds = ['rat']
+    if depth >= 2:
+        kinds += ['orc']
+    if depth >= 3:
+        kinds += ['orc', 'wraith']
+    if depth >= 5:
+        kinds += ['wraith']
+    return kinds
+
+
+def monster_stats(kind, depth):
+    """(hp, dmg) for a monster kind at a depth. The single scaling rule."""
+    base = MONSTER_TYPES[kind]
+    return base['hp'] + 2 * (depth - 1), base['dmg'] + (depth - 1) // 2
+
+
+def potion_heal(max_hp):
+    return max(max_hp // 2, 8)
+
+
 class Game:
     """All game rules. Deterministic given a seed. Contains zero I/O."""
 
     def __init__(self, seed):
+        self.seed = seed
         self.rng = random.Random(seed)
         self.depth = 1
         self.level = 1
@@ -73,8 +102,13 @@ class Game:
         self.items = []
         self.visible = set()
         self.seen = set()
+        self.rooms = []
+        self.links = []      # (room index, room index) pairs joined by tunnels
+        self.potions = 0
+        self.flash = set()   # tiles hit this turn; the renderer highlights them
+        self.killer = None   # kind of the last monster that hit the player
         self._gen_level()
-        self.say("Arrows or hjkl/yubn to move. q quits. Find the stairs '> '.")
+        self.say("Find the stairs '>'. Press ? for help, items and foes.")
 
     # ---- dungeon generation --------------------------------------------
 
@@ -113,6 +147,18 @@ class Game:
                 for xx in range(x, x + w):
                     self.tiles[yy][xx] = '.'
             rooms.append((x, y, w, h))
+
+        # The chain above is a single path. Join a few non-consecutive rooms
+        # too, so levels have loops to circle round and escape through.
+        self.rooms = rooms
+        self.links = [(i - 1, i) for i in range(1, len(rooms))]
+        extra = [(a, b) for a in range(len(rooms))
+                 for b in range(a + 2, len(rooms))]
+        for a, b in rng.sample(extra, min(len(extra), rng.randint(2, 3))):
+            ax, ay, aw, ah = rooms[a]
+            bx, by, bw, bh = rooms[b]
+            self._tunnel(ax + aw // 2, ay + ah // 2, bx + bw // 2, by + bh // 2)
+            self.links.append((a, b))
 
         sx, sy, sw, sh = rooms[0]
         self.spawn = (sx + sw // 2, sy + sh // 2)
@@ -173,20 +219,11 @@ class Game:
             self.tiles[y][x] = '.'
 
     def _pick_kind(self):
-        d = self.depth
-        kinds = ['rat']
-        if d >= 2:
-            kinds += ['orc']
-        if d >= 3:
-            kinds += ['orc', 'wraith']
-        if d >= 5:
-            kinds += ['wraith']
-        return self.rng.choice(kinds)
+        return self.rng.choice(kinds_at(self.depth))
 
     def _make_monster(self, kind, x, y):
         base = MONSTER_TYPES[kind]
-        hp = base['hp'] + 2 * (self.depth - 1)
-        dmg = base['dmg'] + (self.depth - 1) // 2
+        hp, dmg = monster_stats(kind, self.depth)
         return {'kind': kind, 'glyph': base['glyph'], 'x': x, 'y': y,
                 'hp': hp, 'max_hp': hp, 'dmg': dmg, 'xp': base['xp'],
                 'wake': base['wake'], 'flee': base['flee'],
@@ -265,8 +302,9 @@ class Game:
 
     # ---- actions -----------------------------------------------------------
 
-    def say(self, text):
-        self.msgs.append(text)
+    def say(self, text, kind='info'):
+        """Queue a message. kind (info/hurt/kill/good) picks its colour."""
+        self.msgs.append((text, kind))
         if len(self.msgs) > 4:
             self.msgs = self.msgs[-4:]
 
@@ -280,28 +318,49 @@ class Game:
             self.p_dmg += 1
             self.hp = min(self.max_hp, self.hp + 10)
             self.xp_next = self.level * 12
-            self.say("You feel stronger! Level %d." % self.level)
+            self.say("You feel stronger! Level %d." % self.level, 'good')
 
     def check_pickup(self):
         it = self.item_at(self.px, self.py)
         if it is None:
             return
+        if it['kind'] == 'potion' and self.potions >= MAX_POTIONS:
+            self.say("A potion. Your pack is full.")
+            return   # stays on the floor to come back for
         self.items.remove(it)
         self.score += 3
         if it['kind'] == 'potion':
-            heal = max(self.max_hp // 2, 8)
-            self.hp = min(self.max_hp, self.hp + heal)
-            self.say("You quaff a potion. +%d HP." % heal)
+            self.potions += 1
+            self.say("You pack a potion (%d/%d). d drinks."
+                     % (self.potions, MAX_POTIONS), 'good')
         elif it['kind'] == 'whetstone':
             self.p_dmg += 1
-            self.say("You sharpen your blade. +1 damage.")
+            self.say("You sharpen your blade. +1 damage.", 'good')
         elif it['kind'] == 'charm':
             self.max_hp += 2
             self.hp += 2
-            self.say("A vital charm. +2 max HP.")
+            self.say("A vital charm. +2 max HP.", 'good')
+
+    def drink(self):
+        """Drink a potion from the pack. Returns True if it used a turn."""
+        self.flash = set()
+        if self.potions == 0:
+            self.say("You have no potions.")
+            return False
+        self.potions -= 1
+        before = self.hp
+        self.hp = min(self.max_hp, self.hp + potion_heal(self.max_hp))
+        self.say("You drink a potion. +%d HP." % (self.hp - before), 'good')
+        return True
+
+    def wait(self):
+        """Skip a turn. Returns True (waiting always uses the turn)."""
+        self.flash = set()
+        return True
 
     def try_move(self, dx, dy):
         """Move or bump-attack. Returns True if the player did something."""
+        self.flash = set()
         nx, ny = self.px + dx, self.py + dy
         if not (0 <= nx < W and 0 <= ny < H):
             return False
@@ -310,13 +369,16 @@ class Game:
         m = self.monster_at(nx, ny)
         if m is not None:
             m['hp'] -= self.p_dmg
+            self.flash.add((nx, ny))
             if m['hp'] <= 0:
                 self.monsters.remove(m)
                 self.kills += 1
-                self.say("You kill the %s! +%d xp" % (m['kind'], m['xp']))
+                self.say("You kill the %s! +%d xp" % (m['kind'], m['xp']),
+                         'kill')
                 self.gain_xp(m['xp'])
             else:
-                self.say("You hit the %s for %d." % (m['kind'], self.p_dmg))
+                self.say("You hit the %s for %d (%d/%d left)."
+                         % (m['kind'], self.p_dmg, m['hp'], m['max_hp']))
             return True
         self.px, self.py = nx, ny
         self.check_pickup()
@@ -343,7 +405,10 @@ class Game:
         if (nx, ny) == (self.px, self.py):
             if allow_attack:
                 self.hp -= m['dmg']
-                self.say("The %s hits you for %d." % (m['kind'], m['dmg']))
+                self.killer = m['kind']
+                self.flash.add((self.px, self.py))
+                self.say("The %s hits you for %d." % (m['kind'], m['dmg']),
+                         'hurt')
             return True
         if self._can_walk_to(m, dx, dy):
             m['x'], m['y'] = nx, ny
@@ -358,17 +423,15 @@ class Game:
         px, py = self.px, self.py
         adx, ady = abs(px - m['x']), abs(py - m['y'])
         sx, sy = sign(px - m['x']), sign(py - m['y'])
-        order = []
+        # Diagonal first (it closes both gaps), then straight steps, longer
+        # axis first. Stepping onto the player is an attack, so monsters get
+        # the same 8-way reach as the player.
+        order = [(sx, sy)] if sx and sy else []
         if adx >= ady:
-            if sx:
-                order.append((sx, 0))
-            if sy:
-                order.append((0, sy))
+            order += [(sx, 0), (0, sy)]
         else:
-            if sy:
-                order.append((0, sy))
-            if sx:
-                order.append((sx, 0))
+            order += [(0, sy), (sx, 0)]
+        order = [d for d in order if d != (0, 0)]
         for dx, dy in order:
             before = (m['x'], m['y'])
             if self._monster_step(m, dx, dy, allow_attack):
@@ -441,10 +504,69 @@ COL_STAIR_MEM = 100
 COL_PLAYER = 230
 COL_MON = {'rat': 173, 'orc': 208, 'wraith': 51}
 COL_ITEM = {'potion': 196, 'whetstone': 250, 'charm': 201}
+COL_HP_OK = 71
+COL_HP_LOW = 178
+COL_HP_CRIT = 160
+COL_MSG = {'info': 250, 'hurt': 203, 'kill': 220, 'good': 114}
+COL_HIGHLIGHT = 220
 
 
 def fg(code):
     return '\x1b[38;5;%dm' % code
+
+
+def hp_color(hp, max_hp):
+    """Green above half health, yellow above a quarter, red at or below."""
+    if hp * 2 > max_hp:
+        return COL_HP_OK
+    if hp * 4 > max_hp:
+        return COL_HP_LOW
+    return COL_HP_CRIT
+
+
+def help_lines(g):
+    """The ? screen as plain text lines, all shorter than W. Pure, so tested."""
+    lines = [
+        'DEPTHS OF THE DEAD: how to play            any key to return',
+        '',
+        'Move    hjkl or arrows, yubn diagonals. Walk into a foe to',
+        '        attack it. Step onto > to go one depth deeper.',
+        'Keys    . or space wait   d drink   ? this help   q quit',
+        '',
+        'You     HP %d/%d   Dmg %d   Level %d   XP %d/%d'
+        % (g.hp, g.max_hp, g.p_dmg, g.level, g.xp, g.xp_next),
+        '        Every hit you land does Dmg damage. Kills give XP.',
+        '        Level up: +4 max HP, +1 Dmg and heals 10 HP.',
+        'Pack    Potions %d/%d. Potions are the only thing you carry.'
+        % (g.potions, MAX_POTIONS),
+        '',
+        'Items   !  potion     goes in your pack; d heals %d HP'
+        % potion_heal(g.max_hp),
+        '        /  whetstone  +1 Dmg, permanent',
+        '        *  charm      +2 max HP, permanent',
+        '',
+        'Foes    stats at depth %d. They grow 2 HP per depth and'
+        % g.depth,
+        '        1 Dmg every 2 depths. They wake when you get near.',
+        '        %s  %-8s %3s  %3s  %s' % (' ', '', 'HP', 'Dmg', ''),
+    ]
+    for kind, base in MONSTER_TYPES.items():
+        hp, dmg = monster_stats(kind, g.depth)
+        first = next(d for d in range(1, 100) if kind in kinds_at(d))
+        notes = []
+        if g.depth < first:
+            notes.append('depth %d+' % first)
+        if base['flee']:
+            notes.append('flees when hurt')
+        if base['fast']:
+            notes.append('sometimes moves twice')
+        lines.append('        %s  %-8s %3d  %3d  %s'
+                     % (base['glyph'], kind, hp, dmg, ', '.join(notes)))
+    in_view = ['%s %d/%d' % (m['kind'], m['hp'], m['max_hp'])
+               for m in g.monsters if (m['x'], m['y']) in g.visible]
+    lines.append('')
+    lines.append(('In view ' + (', '.join(in_view) or 'no foes'))[:W - 1])
+    return lines
 
 
 class Terminal:
@@ -505,7 +627,7 @@ class Terminal:
             return None
         return ch
 
-    def render(self, g, dead=False):
+    def render(self, g):
         out = ['\x1b[H']
         for y in range(H):
             row = []
@@ -533,26 +655,162 @@ class Terminal:
                         ch, col = m['glyph'], COL_MON[m['kind']]
                 if vis and (x, y) == (g.px, g.py):
                     ch, col = '@', COL_PLAYER
-                row.append('%s%s' % (fg(col), ch))
+                if vis and (x, y) in g.flash:   # hit this turn: reverse video
+                    row.append('%s\x1b[7m%s\x1b[27m' % (fg(col), ch))
+                else:
+                    row.append('%s%s' % (fg(col), ch))
             out.append(''.join(row) + '\x1b[0m\n')
 
-        out.append('\n')
-        for line in g.msgs[-2:]:
-            out.append(line[:W - 1] + '\n')
+        # \x1b[K clears the rest of each line, so a shorter line never shows
+        # leftovers of the longer one drawn there last frame.
+        out.append('\x1b[K\n')
+        msgs = ([('', 'info')] * 2 + g.msgs)[-2:]
+        for text, kind in msgs:
+            out.append('%s%s\x1b[0m\x1b[K\n' % (fg(COL_MSG[kind]), text[:W - 1]))
 
         bar_len = 12
         filled = max(0, min(bar_len, g.hp * bar_len // g.max_hp))
         bar = '#' * filled + '-' * (bar_len - filled)
-        out.append('\n Depth %d  HP [%s] %d/%d  Lvl %d  XP %d/%d  Score %d'
-                   '\n' % (g.depth, bar, g.hp, g.max_hp, g.level, g.xp,
-                           g.xp_next, g.score))
-
-        if dead:
-            msg = ' *** YOU DIED — depth %d, score %d — press q to quit *** '
-            out.append('\n' + msg % (g.depth, g.score) + '\n')
+        out.append('\x1b[K\n Depth %d   HP [%s%s\x1b[0m] %d/%d   Dmg %d   '
+                   'Potions %d/%d\x1b[K\n'
+                   % (g.depth, fg(hp_color(g.hp, g.max_hp)), bar, g.hp,
+                      g.max_hp, g.p_dmg, g.potions, MAX_POTIONS))
+        out.append(' Level %d   XP %d/%d   Score %d   Seed %d   ? help\x1b[K\n'
+                   % (g.level, g.xp, g.xp_next, g.score, g.seed))
 
         sys.stdout.write(''.join(out) + '\x1b[J')
         sys.stdout.flush()
+
+    def render_help(self, g):
+        out = ['\x1b[H\x1b[2J\n']
+        for line in help_lines(g):
+            out.append(' ' + line + '\n')
+        sys.stdout.write(''.join(out))
+        sys.stdout.flush()
+
+    def render_summary(self, entry, table, rank, error):
+        """Game-over screen: this run, then the top-10 table."""
+        out = ['\x1b[H\x1b[2J\n']
+        col = COL_MSG['info'] if entry['cause'] == 'quit' else COL_MSG['hurt']
+        out.append('  %sDEPTHS OF THE DEAD: %s on depth %d\x1b[0m\n\n'
+                   % (fg(col), entry['cause'], entry['depth']))
+        out.append('  Score %d   Level %d   Kills %d   Seed %d%s\n\n'
+                   % (entry['score'], entry['level'], entry['kills'],
+                      entry['seed'], ' (seeded)' if entry['seeded'] else ''))
+        out.append('  Best runs\n')
+        fmt = '  %2s  %5s  %5s  %3s  %-18s  %s'
+        out.append(fmt % ('#', 'Score', 'Depth', 'Lvl', 'Cause', 'Date') + '\n')
+        for i, e in enumerate(table):
+            line = fmt % (i + 1, e['score'], e['depth'], e['level'],
+                          str(e.get('cause', ''))[:18], e.get('date', ''))
+            if e.get('seeded'):
+                line += ' *'
+            if i == rank:   # mark with '>' in the margin; keeps it 64 wide
+                line = fg(COL_HIGHLIGHT) + '>' + line[1:] + '\x1b[0m'
+            out.append(line + '\n')
+        if rank is None:
+            out.append("  This run didn't make the top %d.\n" % MAX_SCORES)
+        if error:
+            out.append('  Could not save scores: %s\n' % error[:48])
+        out.append('\n  * seeded run.     r  play again     q  quit\n')
+        sys.stdout.write(''.join(out))
+        sys.stdout.flush()
+
+    def drain(self):
+        """Discard keys still queued, e.g. moves mashed as you died."""
+        while self.get_key() is not None:
+            pass
+
+    def wait_key(self, allowed=None):
+        """Block until a key (one of `allowed`, if given) is pressed."""
+        while True:
+            k = self.get_key()
+            if k is None:
+                time.sleep(0.03)
+            elif allowed is None or k in allowed:
+                return k
+
+
+# ----------------------------------------------------------------------------
+# High scores (file I/O lives here, never in Game)
+# ----------------------------------------------------------------------------
+
+SCORE_FILE = os.path.join(os.path.expanduser('~'), '.depths_scores.json')
+MAX_SCORES = 10
+_ENTRY_INTS = ('score', 'depth', 'level', 'kills', 'seed')
+
+
+def with_article(noun):
+    return ('an ' if noun[:1] in 'aeiou' else 'a ') + noun
+
+
+def make_entry(game, cause, seeded):
+    return {'score': game.score, 'depth': game.depth, 'level': game.level,
+            'kills': game.kills, 'cause': cause, 'seed': game.seed,
+            'seeded': seeded, 'date': time.strftime('%Y-%m-%d')}
+
+
+def insert_score(table, entry):
+    """Return (top-10 table with entry added, entry's 0-based rank or None).
+
+    Ties rank below older runs, since sorted() is stable and the new entry
+    goes in last.
+    """
+    new = sorted(table + [entry], key=lambda e: e['score'],
+                 reverse=True)[:MAX_SCORES]
+    for i, e in enumerate(new):
+        if e is entry:
+            return new, i
+    return new, None
+
+
+def load_scores(path=SCORE_FILE):
+    """Read the table. Missing file: empty. Corrupt file: moved to .bak.
+
+    Any other OSError (e.g. no permission) propagates: the file may be fine,
+    so it must not be renamed or overwritten.
+    """
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+        if not isinstance(data, list):
+            raise ValueError('score file is not a list')
+    except FileNotFoundError:
+        return []
+    except ValueError:   # bad JSON or bad UTF-8: the file really is corrupt
+        try:
+            os.replace(path, path + '.bak')
+        except OSError:
+            pass
+        return []
+    return [e for e in data if isinstance(e, dict)
+            and all(isinstance(e.get(k), int) for k in _ENTRY_INTS)]
+
+
+def save_scores(table, path=SCORE_FILE):
+    """Write via a temp file + os.replace, so a crash can't leave half a file."""
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(table, f, indent=1)
+    os.replace(tmp, path)
+
+
+def record_run(entry, path=SCORE_FILE):
+    """Load, insert, save. Returns (table, rank, error message or None).
+
+    If the file can't be read, nothing is saved, so it can't be clobbered.
+    """
+    try:
+        old = load_scores(path)
+    except OSError as e:
+        table, rank = insert_score([], entry)
+        return table, rank, 'could not read: %s' % e
+    table, rank = insert_score(old, entry)
+    try:
+        save_scores(table, path)
+    except OSError as e:
+        return table, rank, str(e)
+    return table, rank, None
 
 
 # ----------------------------------------------------------------------------
@@ -693,8 +951,119 @@ def test_monster_one_step_per_turn():
     m['awake'] = True
     g.monsters.append(m)
     g.monsters_turn()
-    assert (m['x'], m['y']) == (5, 10), \
-        'monster moved more than one tile: %s' % ((m['x'], m['y']),)
+    # With diagonal moves the single legal step is the diagonal (5, 9).
+    # (The old double-move bug reached the same tile in two straight steps;
+    # the one-step guarantee is now structural in _chase_step.)
+    assert (m['x'], m['y']) == (5, 9), \
+        'monster did not take one diagonal step: %s' % ((m['x'], m['y']),)
+
+
+def test_monster_diagonal_attack_and_move():
+    g = _blank_game()
+    for y in range(5, 12):
+        _carve_row(g, y, 1, 20)
+    g.px, g.py = 10, 8
+    m = g._make_monster('orc', 11, 9)
+    m['awake'] = True
+    g.monsters.append(m)
+    hp0 = g.hp
+    g.monsters_turn()
+    assert g.hp == hp0 - m['dmg'], 'diagonal neighbour did not attack'
+    assert (m['x'], m['y']) == (11, 9), 'attacker moved'
+    assert g.killer == 'orc' and (10, 8) in g.flash, 'killer/flash not set'
+    g.monsters.remove(m)
+    m2 = g._make_monster('orc', 13, 11)
+    m2['awake'] = True
+    g.monsters.append(m2)
+    g.monsters_turn()
+    assert (m2['x'], m2['y']) == (12, 10), 'did not step diagonally'
+
+
+def test_levels_have_loops():
+    for seed in range(1, 31):
+        g = Game(seed)
+        n = len(g.rooms)
+        if n >= 3:
+            assert len(g.links) > n - 1, 'seed %d: no extra links' % seed
+
+
+def test_potion_pack():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 1, 10
+    for x in (2, 3, 4, 5):
+        g.items.append({'kind': 'potion', 'x': x, 'y': 10})
+    for _ in range(4):
+        g.try_move(1, 0)
+    assert g.potions == MAX_POTIONS, 'potions not packed'
+    assert g.item_at(5, 10) is not None, 'full pack should leave the potion'
+    g.hp = 5
+    assert g.drink() is True and g.hp > 5, 'drink did not heal'
+    assert g.potions == MAX_POTIONS - 1
+    g.potions = 0
+    hp = g.hp
+    assert g.drink() is False and g.hp == hp, 'drank from an empty pack'
+
+
+def test_hp_color():
+    assert hp_color(24, 24) == COL_HP_OK
+    assert hp_color(13, 24) == COL_HP_OK
+    assert hp_color(12, 24) == COL_HP_LOW
+    assert hp_color(6, 24) == COL_HP_CRIT
+    assert hp_color(-3, 24) == COL_HP_CRIT
+
+
+def test_help_fits_screen():
+    for depth in (1, 3, 9):
+        g = Game(depth)
+        g.depth = depth
+        g.monsters = [g._make_monster('wraith', 1, 1) for _ in range(9)]
+        g.visible = {(1, 1)}
+        lines = help_lines(g)
+        assert len(lines) + 1 <= NEED_ROWS, 'help too tall: %d' % len(lines)
+        for line in lines:
+            # render_help indents each line by one space
+            assert len(line) + 1 <= W, 'help line too wide: %r' % line
+
+
+def test_score_table():
+    t = []
+    for s in (50, 10, 30):
+        t, _ = insert_score(t, {'score': s})
+    assert [e['score'] for e in t] == [50, 30, 10]
+    t, rank = insert_score(t, {'score': 40})
+    assert rank == 1, 'rank %r' % rank
+    big = [{'score': 100 + i} for i in range(10)]
+    t, rank = insert_score(big, {'score': 1})
+    assert rank is None and len(t) == MAX_SCORES
+
+
+def test_same_seed_same_map():
+    assert Game(42).tiles == Game(42).tiles, 'seed not deterministic'
+    assert Game(42).tiles != Game(43).tiles, 'seeds give the same map'
+
+
+def test_score_file_io():
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'scores.json')
+        assert load_scores(p) == [], 'missing file should be empty'
+        entry = {'score': 5, 'depth': 1, 'level': 1, 'kills': 0, 'seed': 7,
+                 'cause': 'quit', 'seeded': False, 'date': '2026-12-04'}
+        table, rank, err = record_run(entry, p)
+        assert err is None and rank == 0
+        assert load_scores(p) == [entry], 'round trip failed'
+        with open(p, 'w') as f:
+            f.write('{not json')
+        assert load_scores(p) == [], 'corrupt file should load empty'
+        assert os.path.exists(p + '.bak'), 'corrupt file not backed up'
+        # unreadable (here: a directory) must be left alone, not .bak'd
+        q = os.path.join(d, 'locked')
+        os.mkdir(q)
+        table, rank, err = record_run(entry, q)
+        assert err and rank == 0, 'unreadable file should report an error'
+        assert os.path.isdir(q) and not os.path.exists(q + '.bak'), \
+            'unreadable score file was moved or overwritten'
 
 
 def test_descend_scales_and_regenerates():
@@ -722,6 +1091,15 @@ def run_tests():
         ('bump combat, counterattack, XP, leveling', test_combat_xp_and_leveling),
         ('monster wake radius and flee behaviour', test_monster_wake_and_flee),
         ('monster takes one step per turn', test_monster_one_step_per_turn),
+        ('monster attacks and moves diagonally',
+         test_monster_diagonal_attack_and_move),
+        ('levels have extra loop tunnels', test_levels_have_loops),
+        ('potion pack, full pack, drinking', test_potion_pack),
+        ('HP bar colour thresholds', test_hp_color),
+        ('help screen fits the terminal', test_help_fits_screen),
+        ('high score table ordering and trim', test_score_table),
+        ('same seed gives the same map', test_same_seed_same_map),
+        ('score file load/save/corrupt', test_score_file_io),
         ('descend regenerates a connected level', test_descend_scales_and_regenerates),
     ]
     failed = 0
@@ -746,10 +1124,10 @@ def run_tests():
 # Main game loop
 # ----------------------------------------------------------------------------
 
-# render() draws H map rows, a blank, 2 messages, a blank and the status bar,
-# plus a blank and the death banner when dead. Its trailing newline leaves the
-# cursor on row H + 8. With fewer rows the terminal scrolls and every
-# home-cursor redraw lands in the wrong place.
+# render() draws H map rows, a blank, 2 messages, a blank and 2 status lines;
+# its trailing newline leaves the cursor on row H + 7. One spare row on top.
+# With fewer rows the terminal scrolls and every home-cursor redraw lands in
+# the wrong place. The help and game-over screens fit in the same space.
 NEED_COLS, NEED_ROWS = W, H + 8
 
 
@@ -766,45 +1144,88 @@ def terminal_problem():
     return None
 
 
+def play(game, term):
+    """Run turns until the player dies or quits. Returns 'died' or 'quit'."""
+    while True:
+        term.render(game)
+        if game.hp <= 0:
+            return 'died'
+        key = term.get_key()
+        if key is None:
+            time.sleep(0.03)
+            continue
+        if key == 'q':
+            return 'quit'
+        if key == '?':
+            term.render_help(game)
+            term.wait_key()
+            sys.stdout.write('\x1b[2J')
+            continue
+        acted = False
+        if key in MOVES:
+            acted = game.try_move(*MOVES[key])
+        elif key == 'd':
+            acted = game.drink()
+        elif key in WAIT_KEYS:
+            acted = game.wait()
+        if acted:
+            game.end_turn()
+
+
+def game_over(game, term, outcome, seeded):
+    """Record the run, show the summary. Returns True to play again."""
+    if outcome == 'died':
+        cause = 'killed by ' + with_article(game.killer or 'monster')
+        time.sleep(0.8)   # let the final blow show before the screen changes
+    elif game.score > 0:
+        cause = 'quit'
+    else:
+        return False      # quit before scoring anything: not worth a record
+    entry = make_entry(game, cause, seeded)
+    table, rank, error = record_run(entry)
+    term.drain()
+    term.render_summary(entry, table, rank, error)
+    return term.wait_key(allowed={'r', 'q'}) == 'r'
+
+
+def seed_arg(text):
+    """argparse type: random seeds are 1..999999, and the status line is
+    sized for that, so --seed is held to the same range."""
+    try:
+        n = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError('not a number: %r' % text)
+    if not 1 <= n < 10 ** 6:
+        raise argparse.ArgumentTypeError('seed must be 1 to 999999')
+    return n
+
+
 def main():
-    if '--test' in sys.argv:
+    ap = argparse.ArgumentParser(
+        description='Depths of the Dead, a terminal roguelike.')
+    ap.add_argument('--test', action='store_true',
+                    help='run the self-tests and exit')
+    ap.add_argument('--seed', type=seed_arg, metavar='1-999999',
+                    help='play a specific dungeon (scored as a seeded run)')
+    args = ap.parse_args()
+    if args.test:
         sys.exit(0 if run_tests() else 1)
 
     problem = terminal_problem()
     if problem:
         sys.exit('Depths of the Dead ' + problem)
 
-    seed = random.randrange(1, 10 ** 6)
-    game = Game(seed)
+    seeded = args.seed is not None
     term = Terminal()
     try:
-        sys.stdout.write('\x1b[?25l\x1b[2J')
-        sys.stdout.flush()
         while True:
-            dead = game.hp <= 0
-            term.render(game, dead=dead)
-            if dead:
-                while True:
-                    k = term.get_key()
-                    if k is None:
-                        time.sleep(0.03)
-                        continue
-                    if k == 'q':
-                        return
-                    break
-                continue
-            key = term.get_key()
-            if key is None:
-                time.sleep(0.03)
-                continue
-            if key == 'q':
+            seed = args.seed if seeded else random.randrange(1, 10 ** 6)
+            game = Game(seed)
+            sys.stdout.write('\x1b[?25l\x1b[2J')
+            sys.stdout.flush()
+            outcome = play(game, term)
+            if not game_over(game, term, outcome, seeded):
                 return
-            if key in MOVES:
-                dx, dy = MOVES[key]
-                if game.try_move(dx, dy):
-                    game.end_turn()
-            elif key in WAIT_KEYS:
-                game.end_turn()
     except KeyboardInterrupt:
         pass
     finally:
