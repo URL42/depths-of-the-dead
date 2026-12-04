@@ -38,6 +38,8 @@ FOV_RADIUS = 8
 MAX_POTIONS = 3
 LOSE_TRACK_TURNS = 5   # turns out of sight before a monster gives up
 REGEN_TURNS = 5        # you regain 1 HP every this many turns
+FINAL_DEPTH = 8        # no stairs here: the amulet and its lich instead
+WIN_BONUS = 250
 
 MONSTER_TYPES = {
     # fast: chance of a bonus step after moving.
@@ -48,6 +50,9 @@ MONSTER_TYPES = {
                    fast=0.0,  slow=True),
     'wraith': dict(glyph='W', hp=9,  dmg=6, xp=18, wake=8, flee=False,
                    fast=0.25, slow=False),
+    # boss: never in the random spawn pool; placed only on FINAL_DEPTH.
+    'lich':   dict(glyph='L', hp=30, dmg=5, xp=100, wake=10, flee=False,
+                   fast=0.0,  slow=False, boss=True),
 }
 
 ITEM_TYPES = {
@@ -55,7 +60,9 @@ ITEM_TYPES = {
     'potion':    '!',
     'whetstone': '/',
     'charm':     '*',
+    'amulet':    '"',
 }
+RANDOM_ITEMS = ['potion', 'whetstone', 'charm']   # the amulet is placed, not rolled
 
 
 def sign(v):
@@ -114,6 +121,7 @@ class Game:
         self.turns = 0       # player turns taken; drives HP regen
         self.flash = set()   # tiles hit this turn; the renderer highlights them
         self.killer = None   # kind of the last monster that hit the player
+        self.won = False
         self._gen_level()
         self.say("Find the stairs '>'. Press ? for help, items and foes.")
 
@@ -170,11 +178,24 @@ class Game:
         sx, sy, sw, sh = rooms[0]
         self.spawn = (sx + sw // 2, sy + sh // 2)
         gx, gy, gw, gh = rooms[-1]
-        self.stairs = (gx + gw // 2, gy + gh // 2)
+        goal = (gx + gw // 2, gy + gh // 2)
         self.px, self.py = self.spawn
-        self.tiles[self.stairs[1]][self.stairs[0]] = '>'
-
-        occupied = {self.spawn, self.stairs}
+        occupied = {self.spawn, goal}
+        if self.depth < FINAL_DEPTH:
+            self.stairs = goal
+            self.tiles[goal[1]][goal[0]] = '>'
+        else:
+            # Final depth: no stairs. The amulet sits in the last room with
+            # the lich beside it.
+            self.stairs = None
+            self.items.append({'kind': 'amulet', 'x': goal[0], 'y': goal[1]})
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1),
+                           (1, 1), (-1, -1), (1, -1), (-1, 1)):
+                lx, ly = goal[0] + dx, goal[1] + dy
+                if self.tiles[ly][lx] == '.' and (lx, ly) not in occupied:
+                    self.monsters.append(self._make_monster('lich', lx, ly))
+                    occupied.add((lx, ly))
+                    break
 
         n_mon = min(3 + self.depth, 9)
         n_items = self.rng.randint(3, 5)
@@ -202,7 +223,7 @@ class Game:
             if (x, y) in occupied:
                 continue
             occupied.add((x, y))
-            kind = self.rng.choice(list(ITEM_TYPES.keys()))
+            kind = self.rng.choice(RANDOM_ITEMS)
             self.items.append({'kind': kind, 'x': x, 'y': y})
             placed += 1
 
@@ -350,6 +371,10 @@ class Game:
             self.max_hp += 2
             self.hp += 2
             self.say("A vital charm. +2 max HP.", 'good')
+        elif it['kind'] == 'amulet':
+            self.won = True
+            self.score += WIN_BONUS
+            self.say("You take the Amulet! You have won!", 'kill')
 
     def drink(self):
         """Drink a potion from the pack. Returns True if it used a turn."""
@@ -543,8 +568,8 @@ COL_WALL_MEM = 238
 COL_STAIR_VIS = 226
 COL_STAIR_MEM = 100
 COL_PLAYER = 230
-COL_MON = {'rat': 173, 'orc': 208, 'wraith': 51}
-COL_ITEM = {'potion': 196, 'whetstone': 250, 'charm': 201}
+COL_MON = {'rat': 173, 'orc': 208, 'wraith': 51, 'lich': 135}
+COL_ITEM = {'potion': 196, 'whetstone': 250, 'charm': 201, 'amulet': 226}
 COL_HP_OK = 71
 COL_HP_LOW = 178
 COL_HP_CRIT = 160
@@ -596,11 +621,13 @@ def tile_glyph(g, x, y):
     return ch, col
 
 
-def help_lines(g):
-    """The ? screen as plain text lines, all shorter than W. Pure, so tested."""
-    lines = [
-        'DEPTHS OF THE DEAD: how to play            any key to return',
+def help_pages(g):
+    """The ? screens as lists of plain lines, all under W. Pure, so tested."""
+    page1 = [
+        'DEPTHS OF THE DEAD: how to play (1/2)         any key: next',
         '',
+        'Goal    Reach depth %d and take the Amulet (") from its lich.'
+        % FINAL_DEPTH,
         'Move    hjkl or arrows, yubn diagonals. Walk into a foe to',
         '        attack it. Step onto > to go one depth deeper.',
         'Keys    . or space wait   d drink   ? this help   q quit',
@@ -617,33 +644,59 @@ def help_lines(g):
         % potion_heal(g.max_hp),
         '        /  whetstone  +1 Dmg, permanent',
         '        *  charm      +2 max HP, permanent',
+        '        "  amulet     take it on depth %d to win' % FINAL_DEPTH,
+        '',
+        'Seed    %d  (replay this dungeon with --seed %d)' % (g.seed, g.seed),
+    ]
+    page2 = [
+        'DEPTHS OF THE DEAD: foes (2/2)               any key: back',
         '',
         'Foes    stats at depth %d. They grow 2 HP per depth and'
         % g.depth,
         '        1 Dmg every 2 depths. Dim = asleep. They wake if they',
         '        see you nearby, give up after %d turns out of sight.'
         % LOSE_TRACK_TURNS,
+        '',
         '        %s  %-8s %3s  %3s  %s' % (' ', '', 'HP', 'Dmg', ''),
     ]
     for kind, base in MONSTER_TYPES.items():
-        hp, dmg = monster_stats(kind, g.depth)
-        first = next(d for d in range(1, 100) if kind in kinds_at(d))
         notes = []
-        if g.depth < first:
-            notes.append('depth %d+' % first)
+        if base.get('boss'):
+            hp, dmg = monster_stats(kind, FINAL_DEPTH)
+            notes.append('guards the amulet on depth %d' % FINAL_DEPTH)
+        else:
+            hp, dmg = monster_stats(kind, g.depth)
+            first = next(d for d in range(1, 100) if kind in kinds_at(d))
+            if g.depth < first:
+                notes.append('depth %d+' % first)
         if base['flee']:
             notes.append('flees when hurt')
         if base['fast']:
             notes.append('sometimes moves twice')
         if base['slow']:
             notes.append('slow, can be outrun')
-        lines.append('        %s  %-8s %3d  %3d  %s'
+        page2.append('        %s  %-8s %3d  %3d  %s'
                      % (base['glyph'], kind, hp, dmg, ', '.join(notes)))
     in_view = ['%s %d/%d' % (m['kind'], m['hp'], m['max_hp'])
                for m in g.monsters if (m['x'], m['y']) in g.visible]
-    lines.append('')
-    lines.append(('In view ' + (', '.join(in_view) or 'no foes'))[:W - 1])
-    return lines
+    page2.append('')
+    page2.append(('In view ' + (', '.join(in_view) or 'no foes'))[:W - 1])
+    return [page1, page2]
+
+
+def status_lines(g):
+    """The two status-bar lines (with colour codes). Pure, so widths are
+    tested at late-game numbers."""
+    bar_len = 12
+    filled = max(0, min(bar_len, g.hp * bar_len // g.max_hp))
+    bar = '#' * filled + '-' * (bar_len - filled)
+    return [
+        ' Depth %d/%d   HP [%s%s\x1b[0m] %d/%d   Dmg %d   Potions %d/%d'
+        % (g.depth, FINAL_DEPTH, fg(hp_color(g.hp, g.max_hp)), bar, g.hp,
+           g.max_hp, g.p_dmg, g.potions, MAX_POTIONS),
+        ' Level %d   XP %d/%d   Score %d   ? help'
+        % (g.level, g.xp, g.xp_next, g.score),
+    ]
 
 
 class Terminal:
@@ -723,22 +776,16 @@ class Terminal:
         for text, kind in msgs:
             out.append('%s%s\x1b[0m\x1b[K\n' % (fg(COL_MSG[kind]), text[:W - 1]))
 
-        bar_len = 12
-        filled = max(0, min(bar_len, g.hp * bar_len // g.max_hp))
-        bar = '#' * filled + '-' * (bar_len - filled)
-        out.append('\x1b[K\n Depth %d   HP [%s%s\x1b[0m] %d/%d   Dmg %d   '
-                   'Potions %d/%d\x1b[K\n'
-                   % (g.depth, fg(hp_color(g.hp, g.max_hp)), bar, g.hp,
-                      g.max_hp, g.p_dmg, g.potions, MAX_POTIONS))
-        out.append(' Level %d   XP %d/%d   Score %d   Seed %d   ? help\x1b[K\n'
-                   % (g.level, g.xp, g.xp_next, g.score, g.seed))
+        out.append('\x1b[K\n')
+        for line in status_lines(g):
+            out.append(line + '\x1b[K\n')
 
         sys.stdout.write(''.join(out) + '\x1b[J')
         sys.stdout.flush()
 
-    def render_help(self, g):
+    def render_help(self, lines):
         out = ['\x1b[H\x1b[2J\n']
-        for line in help_lines(g):
+        for line in lines:
             out.append(' ' + line + '\n')
         sys.stdout.write(''.join(out))
         sys.stdout.flush()
@@ -746,7 +793,12 @@ class Terminal:
     def render_summary(self, entry, table, rank, error):
         """Game-over screen: this run, then the top-10 table."""
         out = ['\x1b[H\x1b[2J\n']
-        col = COL_MSG['info'] if entry['cause'] == 'quit' else COL_MSG['hurt']
+        if entry['cause'] == 'quit':
+            col = COL_MSG['info']
+        elif entry['cause'].startswith('won'):
+            col = COL_HIGHLIGHT
+        else:
+            col = COL_MSG['hurt']
         out.append('  %sDEPTHS OF THE DEAD: %s on depth %d\x1b[0m\n\n'
                    % (fg(col), entry['cause'], entry['depth']))
         out.append('  Score %d   Level %d   Kills %d   Seed %d%s\n\n'
@@ -1174,11 +1226,48 @@ def test_help_fits_screen():
         g.depth = depth
         g.monsters = [g._make_monster('wraith', 1, 1) for _ in range(9)]
         g.visible = {(1, 1)}
-        lines = help_lines(g)
-        assert len(lines) + 1 <= NEED_ROWS, 'help too tall: %d' % len(lines)
-        for line in lines:
-            # render_help indents each line by one space
-            assert len(line) + 1 <= W, 'help line too wide: %r' % line
+        for lines in help_pages(g):
+            assert len(lines) + 1 <= NEED_ROWS, \
+                'help page too tall: %d' % len(lines)
+            for line in lines:
+                # render_help indents each line by one space
+                assert len(line) + 1 <= W, 'help line too wide: %r' % line
+
+
+def test_status_fits_late_game():
+    import re
+    g = Game(1)
+    g.depth, g.hp, g.max_hp, g.p_dmg = FINAL_DEPTH, 120, 120, 20
+    g.level, g.xp, g.xp_next, g.score = 12, 300, 360, 99999
+    g.potions = MAX_POTIONS
+    for line in status_lines(g):
+        plain = re.sub(r'\x1b\[[0-9;]*m', '', line)
+        assert len(plain) <= W, 'status too wide (%d): %r' % (len(plain), plain)
+
+
+def test_final_depth_and_win():
+    for seed in range(1, 31):
+        g = Game(seed)
+        assert not any(it['kind'] == 'amulet' for it in g.items), \
+            'seed %d: amulet rolled as a random item' % seed
+        g.depth = FINAL_DEPTH
+        g._gen_level()
+        assert g.stairs is None and not any('>' in r for r in g.tiles), \
+            'seed %d: final depth has stairs' % seed
+        amulets = [it for it in g.items if it['kind'] == 'amulet']
+        assert len(amulets) == 1, 'seed %d: %d amulets' % (seed, len(amulets))
+        a = amulets[0]
+        liches = [m for m in g.monsters if m['kind'] == 'lich']
+        assert len(liches) == 1, 'seed %d: no lich' % seed
+        lich = liches[0]
+        assert max(abs(lich['x'] - a['x']), abs(lich['y'] - a['y'])) == 1, \
+            'seed %d: lich not beside the amulet' % seed
+        assert (a['x'], a['y']) in g.flood_reachable(), \
+            'seed %d: amulet unreachable' % seed
+    score0 = g.score
+    g.px, g.py = a['x'], a['y']
+    g.check_pickup()
+    assert g.won and g.score == score0 + 3 + WIN_BONUS, 'amulet did not win'
 
 
 def test_score_table():
@@ -1259,6 +1348,9 @@ def run_tests():
         ('potion pack, full pack, drinking', test_potion_pack),
         ('HP bar colour thresholds', test_hp_color),
         ('help screen fits the terminal', test_help_fits_screen),
+        ('status bar fits at late-game numbers', test_status_fits_late_game),
+        ('final depth: amulet, lich, no stairs, win',
+         test_final_depth_and_win),
         ('high score table ordering and trim', test_score_table),
         ('same seed gives the same map', test_same_seed_same_map),
         ('score file load/save/corrupt', test_score_file_io),
@@ -1307,9 +1399,11 @@ def terminal_problem():
 
 
 def play(game, term):
-    """Run turns until the player dies or quits. Returns 'died' or 'quit'."""
+    """Run turns until the run ends. Returns 'won', 'died' or 'quit'."""
     while True:
         term.render(game)
+        if game.won:
+            return 'won'
         if game.hp <= 0:
             return 'died'
         key = term.get_key()
@@ -1319,8 +1413,9 @@ def play(game, term):
         if key == 'q':
             return 'quit'
         if key == '?':
-            term.render_help(game)
-            term.wait_key()
+            for page in help_pages(game):
+                term.render_help(page)
+                term.wait_key()
             sys.stdout.write('\x1b[2J')
             continue
         acted = False
@@ -1330,13 +1425,16 @@ def play(game, term):
             acted = game.drink()
         elif key in WAIT_KEYS:
             acted = game.wait()
-        if acted:
+        if acted and not game.won:   # taking the amulet ends the run at once
             game.end_turn()
 
 
 def game_over(game, term, outcome, seeded):
     """Record the run, show the summary. Returns True to play again."""
-    if outcome == 'died':
+    if outcome == 'won':
+        cause = 'won with the amulet'
+        time.sleep(0.8)
+    elif outcome == 'died':
         cause = 'killed by ' + with_article(game.killer or 'monster')
         time.sleep(0.8)   # let the final blow show before the screen changes
     elif game.score > 0:
