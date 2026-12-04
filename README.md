@@ -1,8 +1,8 @@
 # Depths of the Dead
 
-A small terminal roguelike in one Python file, standard library only. Go down
-through procedurally generated dungeons, fight rats, orcs and wraiths, and see
-how deep you get before you die. Permadeath.
+A small terminal roguelike in one Python file, standard library only. Fight
+your way down eight procedurally generated depths and take the Amulet from the
+lich that guards it. Permadeath.
 
 ```
 ##.......#.## ####       ########
@@ -11,10 +11,10 @@ how deep you get before you die. Permadeath.
 ##.......#@......##        ######
 ##########.......##        ######
 
-You hit the rat for 3 (3/6 left).
+You hit the rat for 4 (2/6 left).
 
- Depth 1   HP [############] 24/24   Dmg 3   Potions 0/3
- Level 1   XP 0/12   Score 0   Seed 4242   ? help
+ Depth 1/8   HP [############] 24/24   Dmg 4
+ Level 1   XP 0/10   Pack !0 )2   Score 0   ? help
 ```
 
 ## Run
@@ -36,10 +36,29 @@ macOS and Linux. Windows has a code path but hasn't been tested.
 | `y` `u` `b` `n` | move diagonally |
 | `.` or space | wait a turn |
 | `d` | drink a potion |
+| `t` + direction | throw a dagger |
+| `x` | look around: move a cursor to inspect tiles (no turn) |
 | `?` | help: your stats, items, and monster stats at this depth |
 | `q` | quit (the run is still scored) |
 
-Step onto `>` to go one depth deeper. Monsters get tougher each depth.
+Step onto `>` to go one depth deeper. Monsters get tougher each depth. On
+depth 8 there are no stairs: take the Amulet (`"`) to win.
+
+Monsters only notice you if they can see you, and they give up after a few
+turns out of sight, so you can back away from a fight. Sleeping monsters are
+drawn dim. You regain 1 HP every 5 turns.
+
+## Monsters
+
+| Glyph | Monster | Notes |
+| --- | --- | --- |
+| `r` | rat | weak, flees when hurt |
+| `o` | orc | tough but slow: you can outrun it |
+| `s` | slime | splits in two when hit |
+| `W` | wraith | hits hard, sometimes moves twice |
+| `a` | archer | shoots from up to 5 tiles away |
+| `S` | shade | invisible until it's next to you |
+| `L` | lich | guards the Amulet on depth 8 |
 
 ## Items
 
@@ -48,11 +67,13 @@ Step onto `>` to go one depth deeper. Monsters get tougher each depth.
 | `!` | potion | goes in your pack (3 max); `d` heals half your max HP |
 | `/` | whetstone | +1 damage, permanent |
 | `*` | charm | +2 max HP, permanent |
+| `)` | dagger | carry up to 5; `t` throws one; pick it back up |
+| `"` | amulet | depth 8 only: take it to win |
 
 ## High scores
 
-The game-over screen shows your top 10 runs. Press `r` to play again. Scores
-are saved to `~/.depths_scores.json`. Runs started with `--seed` are marked.
+The game-over screen (win, death or quit) shows your top 10 runs. Press `r`
+to play again. Scores are saved to `~/.depths_scores.json`. Runs started with `--seed` are marked.
 
 ## Code layout
 
