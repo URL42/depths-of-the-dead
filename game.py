@@ -40,10 +40,14 @@ LOSE_TRACK_TURNS = 5   # turns out of sight before a monster gives up
 REGEN_TURNS = 5        # you regain 1 HP every this many turns
 
 MONSTER_TYPES = {
-    # kind:      glyph  hp  dmg  xp  wake  flee?  fast-chance
-    'rat':       dict(glyph='r', hp=6,  dmg=2, xp=5,  wake=4, flee=True,  fast=0.0),
-    'orc':       dict(glyph='o', hp=14, dmg=4, xp=12, wake=6, flee=False, fast=0.0),
-    'wraith':    dict(glyph='W', hp=9,  dmg=6, xp=18, wake=8, flee=False, fast=0.25),
+    # fast: chance of a bonus step after moving.
+    # slow: moves only every other turn (still attacks every turn).
+    'rat':    dict(glyph='r', hp=6,  dmg=2, xp=5,  wake=4, flee=True,
+                   fast=0.0,  slow=False),
+    'orc':    dict(glyph='o', hp=14, dmg=4, xp=12, wake=6, flee=False,
+                   fast=0.0,  slow=True),
+    'wraith': dict(glyph='W', hp=9,  dmg=6, xp=18, wake=8, flee=False,
+                   fast=0.25, slow=False),
 }
 
 ITEM_TYPES = {
@@ -230,7 +234,8 @@ class Game:
         return {'kind': kind, 'glyph': base['glyph'], 'x': x, 'y': y,
                 'hp': hp, 'max_hp': hp, 'dmg': dmg, 'xp': base['xp'],
                 'wake': base['wake'], 'flee': base['flee'],
-                'fast': base['fast'], 'awake': False,
+                'fast': base['fast'], 'slow': base['slow'], 'tick': False,
+                'awake': False,
                 'tx': x, 'ty': y,   # where it last saw the player
                 'lost': 0}          # turns since it last saw the player
 
@@ -466,6 +471,12 @@ class Game:
                     return
             # cornered: fall through and behave normally
 
+        if m['slow']:
+            m['tick'] = not m['tick']
+            adjacent = max(abs(self.px - m['x']), abs(self.py - m['y'])) <= 1
+            if m['tick'] and not adjacent:
+                return   # resting this turn: you can outrun it
+
         before = (m['x'], m['y'])
         self._chase_step(m, allow_attack)
         moved = (m['x'], m['y']) != before
@@ -624,6 +635,8 @@ def help_lines(g):
             notes.append('flees when hurt')
         if base['fast']:
             notes.append('sometimes moves twice')
+        if base['slow']:
+            notes.append('slow, can be outrun')
         lines.append('        %s  %-8s %3d  %3d  %s'
                      % (base['glyph'], kind, hp, dmg, ', '.join(notes)))
     in_view = ['%s %d/%d' % (m['kind'], m['hp'], m['max_hp'])
@@ -989,7 +1002,7 @@ def test_monster_one_step_per_turn():
     for y in range(5, 11):
         g.tiles[y][5] = '.'
     g.px, g.py = 10, 5
-    m = g._make_monster('orc', 4, 10)
+    m = g._make_monster('rat', 4, 10)   # rats: neither slow nor fast
     m['awake'] = True
     # round the corner it can't see you; give it your last known spot
     m['tx'], m['ty'] = g.px, g.py
@@ -1011,7 +1024,7 @@ def test_monster_one_step_walled_diagonal():
     for y in range(5, 11):
         g.tiles[y][5] = '.'
     g.px, g.py = 10, 5
-    m = g._make_monster('orc', 3, 10)
+    m = g._make_monster('rat', 3, 10)
     m['awake'] = True
     # round the corner it can't see you; give it your last known spot
     m['tx'], m['ty'] = g.px, g.py
@@ -1060,6 +1073,25 @@ def test_stealth_wake_and_lose_track():
     assert not m['awake'], 'never lost track of the player'
 
 
+def test_slow_orc():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 1, 10
+    m = g._make_monster('orc', 5, 10)
+    m['awake'] = True
+    g.monsters.append(m)
+    xs = []
+    for _ in range(4):
+        g.monsters_turn()
+        xs.append(m['x'])
+    assert xs == [5, 4, 4, 3], 'slow orc should move every other turn: %s' % xs
+    g.px = 2                      # now adjacent: attacks every turn
+    hp0 = g.hp
+    g.monsters_turn()
+    g.monsters_turn()
+    assert g.hp == hp0 - 2 * m['dmg'], 'slow orc skipped an attack'
+
+
 def test_regen():
     g = _blank_game()
     _carve_row(g, 10, 1, 5)
@@ -1090,7 +1122,7 @@ def test_monster_diagonal_attack_and_move():
     assert (m['x'], m['y']) == (11, 9), 'attacker moved'
     assert g.killer == 'orc' and (10, 8) in g.flash, 'killer/flash not set'
     g.monsters.remove(m)
-    m2 = g._make_monster('orc', 13, 11)
+    m2 = g._make_monster('rat', 13, 11)
     m2['awake'] = True
     g.monsters.append(m2)
     g.monsters_turn()
@@ -1220,6 +1252,7 @@ def run_tests():
         ('stealth: wake on sight, lose track',
          test_stealth_wake_and_lose_track),
         ('HP regen', test_regen),
+        ('slow orcs move every other turn', test_slow_orc),
         ('monster attacks and moves diagonally',
          test_monster_diagonal_attack_and_move),
         ('levels have extra loop tunnels', test_levels_have_loops),
