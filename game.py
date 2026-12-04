@@ -347,10 +347,14 @@ class Game:
         if self.potions == 0:
             self.say("You have no potions.")
             return False
+        if self.hp >= self.max_hp:
+            self.say("You're already at full health.")
+            return False
         self.potions -= 1
         before = self.hp
         self.hp = min(self.max_hp, self.hp + potion_heal(self.max_hp))
         self.say("You drink a potion. +%d HP." % (self.hp - before), 'good')
+        self.check_pickup()   # a slot just freed: grab a potion underfoot
         return True
 
     def wait(self):
@@ -524,6 +528,35 @@ def hp_color(hp, max_hp):
     return COL_HP_CRIT
 
 
+def tile_glyph(g, x, y):
+    """(char, colour) to draw at (x, y). Pure, so the fog rules are tested.
+
+    Never-seen tiles are blank, walls included (fog of war). Seen-but-not-
+    visible tiles are drawn dim from memory, without monsters or items.
+    """
+    vis = (x, y) in g.visible
+    mem = (x, y) in g.seen
+    if not (vis or mem):
+        return ' ', 250
+    t = g.tiles[y][x]
+    if t == '#':
+        ch, col = '#', COL_WALL_VIS if vis else COL_WALL_MEM
+    elif t == '>':
+        ch, col = '>', COL_STAIR_VIS if vis else COL_STAIR_MEM
+    else:
+        ch, col = '.', COL_FLOOR_VIS if vis else COL_FLOOR_MEM
+    if vis:
+        it = g.item_at(x, y)
+        if it is not None:
+            ch, col = ITEM_TYPES[it['kind']], COL_ITEM[it['kind']]
+        m = g.monster_at(x, y)
+        if m is not None:
+            ch, col = m['glyph'], COL_MON[m['kind']]
+        if (x, y) == (g.px, g.py):
+            ch, col = '@', COL_PLAYER
+    return ch, col
+
+
 def help_lines(g):
     """The ? screen as plain text lines, all shorter than W. Pure, so tested."""
     lines = [
@@ -632,30 +665,8 @@ class Terminal:
         for y in range(H):
             row = []
             for x in range(W):
-                vis = (x, y) in g.visible
-                mem = (x, y) in g.seen
-                ch, col = ' ', 250
-                t = g.tiles[y][x]
-                if t == '#':
-                    ch, col = '#', COL_WALL_VIS if vis else COL_WALL_MEM
-                elif t == '>':
-                    if vis:
-                        ch, col = '>', COL_STAIR_VIS
-                    elif mem:
-                        ch, col = '>', COL_STAIR_MEM
-                elif vis or mem:
-                    ch, col = '.', COL_FLOOR_VIS if vis else COL_FLOOR_MEM
-                if vis:
-                    it = g.item_at(x, y)
-                    if it is not None:
-                        ch = ITEM_TYPES[it['kind']]
-                        col = COL_ITEM[it['kind']]
-                    m = g.monster_at(x, y)
-                    if m is not None:
-                        ch, col = m['glyph'], COL_MON[m['kind']]
-                if vis and (x, y) == (g.px, g.py):
-                    ch, col = '@', COL_PLAYER
-                if vis and (x, y) in g.flash:   # hit this turn: reverse video
+                ch, col = tile_glyph(g, x, y)
+                if (x, y) in g.visible and (x, y) in g.flash:   # reverse video
                     row.append('%s\x1b[7m%s\x1b[27m' % (fg(col), ch))
                 else:
                     row.append('%s%s' % (fg(col), ch))
@@ -958,6 +969,37 @@ def test_monster_one_step_per_turn():
         'monster did not take one diagonal step: %s' % ((m['x'], m['y']),)
 
 
+def test_monster_one_step_walled_diagonal():
+    # Same L-corridor, but the orc starts one tile further left, so its
+    # diagonal (4, 9) is wall. It must take exactly the straight step.
+    g = _blank_game()
+    _carve_row(g, 10, 1, 5)
+    _carve_row(g, 5, 5, 10)
+    for y in range(5, 11):
+        g.tiles[y][5] = '.'
+    g.px, g.py = 10, 5
+    m = g._make_monster('orc', 3, 10)
+    m['awake'] = True
+    g.monsters.append(m)
+    g.monsters_turn()
+    assert (m['x'], m['y']) == (4, 10), \
+        'expected one straight step to (4, 10): %s' % ((m['x'], m['y']),)
+
+
+def test_fog_of_war():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 5)
+    g.px, g.py = 1, 10
+    g.seen, g.visible = set(), set()
+    assert tile_glyph(g, 30, 3)[0] == ' ', 'unseen wall was drawn'
+    g.compute_fov()
+    assert tile_glyph(g, 3, 9)[0] == '#', 'visible wall not drawn'
+    assert tile_glyph(g, 1, 10)[0] == '@'
+    g.items.append({'kind': 'potion', 'x': 4, 'y': 10})
+    g.visible = set()   # walked away: remembered, but items hidden
+    assert tile_glyph(g, 4, 10)[0] == '.', 'remembered tile showed an item'
+
+
 def test_monster_diagonal_attack_and_move():
     g = _blank_game()
     for y in range(5, 12):
@@ -999,7 +1041,12 @@ def test_potion_pack():
     assert g.item_at(5, 10) is not None, 'full pack should leave the potion'
     g.hp = 5
     assert g.drink() is True and g.hp > 5, 'drink did not heal'
-    assert g.potions == MAX_POTIONS - 1
+    # we're standing on the potion the full pack left: drinking frees a slot
+    assert g.potions == MAX_POTIONS, 'potion underfoot not picked up'
+    assert g.item_at(5, 10) is None
+    g.hp = g.max_hp
+    assert g.drink() is False and g.potions == MAX_POTIONS, \
+        'drank at full health'
     g.potions = 0
     hp = g.hp
     assert g.drink() is False and g.hp == hp, 'drank from an empty pack'
@@ -1091,6 +1138,9 @@ def run_tests():
         ('bump combat, counterattack, XP, leveling', test_combat_xp_and_leveling),
         ('monster wake radius and flee behaviour', test_monster_wake_and_flee),
         ('monster takes one step per turn', test_monster_one_step_per_turn),
+        ('monster one step, diagonal walled off',
+         test_monster_one_step_walled_diagonal),
+        ('fog of war hides unseen tiles', test_fog_of_war),
         ('monster attacks and moves diagonally',
          test_monster_diagonal_attack_and_move),
         ('levels have extra loop tunnels', test_levels_have_loops),
