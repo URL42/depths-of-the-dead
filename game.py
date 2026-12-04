@@ -98,6 +98,13 @@ def sign(v):
     return (v > 0) - (v < 0)
 
 
+def valid_setting(key, value):
+    """value is one of the choices for key, with the same type (so JSON 1
+    isn't taken for True)."""
+    return any(type(value) is type(c) and value == c
+               for c in SETTING_CHOICES.get(key, ()))
+
+
 def kinds_at(depth):
     """Spawn pool for a depth. Repeats weight the odds."""
     kinds = ['rat']
@@ -131,7 +138,7 @@ class Game:
     def __init__(self, seed, settings=None):
         self.settings = dict(DEFAULT_SETTINGS)
         for k, v in (settings or {}).items():
-            if v in SETTING_CHOICES.get(k, ()):
+            if valid_setting(k, v):
                 self.settings[k] = v
         # Any non-default setting during the run marks its score entry.
         self.custom = self.settings != DEFAULT_SETTINGS
@@ -371,11 +378,10 @@ class Game:
         self.compute_fov()   # fog may have changed
 
     def compute_fov(self):
+        """Real FOV builds `seen` (map memory) either way. With fog off,
+        `visible` then becomes the whole map, so toggling fog off and on
+        doesn't reveal the level for free."""
         self.visible = set()
-        if not self.settings['fog']:   # fog off: you see everything
-            self.visible = {(x, y) for y in range(H) for x in range(W)}
-            self.seen |= self.visible
-            return
         r = FOV_RADIUS
         for dy in range(-r, r + 1):
             for dx in range(-r, r + 1):
@@ -387,6 +393,8 @@ class Game:
                 if self._los(self.px, self.py, x, y):
                     self.visible.add((x, y))
                     self.seen.add((x, y))
+        if not self.settings['fog']:
+            self.visible = {(x, y) for y in range(H) for x in range(W)}
 
     # ---- actions -----------------------------------------------------------
 
@@ -575,7 +583,10 @@ class Game:
             self.gain_xp(m['xp'])
             if MONSTER_TYPES[m['kind']].get('boss'):
                 self.say("The lich's hold on the amulet breaks!", 'good')
-                self.check_pickup()   # already standing on it? take it
+                for it in list(self.items):   # already standing on it?
+                    if it['kind'] == 'amulet' and \
+                            (it['x'], it['y']) == (self.px, self.py):
+                        self._pickup(it)
             return
         # Getting hit wakes anything up, even from beyond its wake radius.
         m['awake'], m['tx'], m['ty'], m['lost'] = True, self.px, self.py, 0
@@ -1052,11 +1063,11 @@ class Terminal:
             col = COL_MSG['hurt']
         out.append('  %sDEPTHS OF THE DEAD: %s on depth %d\x1b[0m\n\n'
                    % (fg(col), entry['cause'], entry['depth']))
-        tags = [t for t, on in (('seeded', entry['seeded']),
-                                ('custom', entry.get('custom'))) if on]
-        out.append('  Score %d   Level %d   Kills %d   Seed %d%s\n\n'
+        marks = ('*' if entry['seeded'] else '') + \
+            ('+' if entry.get('custom') else '')
+        out.append('  Score %d   Level %d   Kills %d   Seed %d %s\n\n'
                    % (entry['score'], entry['level'], entry['kills'],
-                      entry['seed'], ' (%s)' % ', '.join(tags) if tags else ''))
+                      entry['seed'], marks))
         out.append('  Best runs\n')
         fmt = '  %2s  %5s  %5s  %3s  %-18s  %s'
         out.append(fmt % ('#', 'Score', 'Depth', 'Lvl', 'Cause', 'Date') + '\n')
@@ -1172,7 +1183,7 @@ def load_settings(path=SETTINGS_FILE):
         return settings
     if isinstance(data, dict):
         for k, v in data.items():
-            if v in SETTING_CHOICES.get(k, ()):
+            if valid_setting(k, v):
                 settings[k] = v
     return settings
 
@@ -1684,6 +1695,21 @@ def test_settings_file_io():
         assert load_settings(p) == dict(DEFAULT_SETTINGS, difficulty='easy')
 
 
+def test_fog_toggle_no_free_reveal():
+    g = Game(3)
+    seen0 = set(g.seen)
+    g.set_setting('fog', False)
+    assert len(g.visible) == W * H
+    g.set_setting('fog', True)
+    assert g.seen == seen0, 'toggling fog revealed the map'
+
+
+def test_setting_types_strict():
+    assert valid_setting('fog', False) and not valid_setting('fog', 0)
+    assert not valid_setting('regen', 1)
+    assert Game(1, {'fog': 0}).settings['fog'] is True
+
+
 def test_regen():
     g = _blank_game()
     _carve_row(g, 10, 1, 5)
@@ -1904,6 +1930,8 @@ def run_tests():
         ('map scroll reveals the layout', test_map_scroll),
         ('options screen fits', test_options_screen_fits),
         ('settings file load/save/corrupt', test_settings_file_io),
+        ('fog off and on: no free map', test_fog_toggle_no_free_reveal),
+        ('settings: JSON 1/0 are not on/off', test_setting_types_strict),
         ('monster attacks and moves diagonally',
          test_monster_diagonal_attack_and_move),
         ('levels have extra loop tunnels', test_levels_have_loops),
