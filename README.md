@@ -78,7 +78,7 @@ Press `o` in the game. Settings are saved to `~/.depths_settings.json`.
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| Fog of war | on | off: see the whole map, monsters and items included |
+| Fog of war | on | off: every wall is shown, so you see the layout; floor, monsters and items still need line of sight |
 | Difficulty | normal | easy / hard: monster HP and damage x0.75 / x1.25 |
 | Slow orcs | on | orcs move every other turn |
 | HP regen | on | regain 1 HP every 5 turns |

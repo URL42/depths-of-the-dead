@@ -378,9 +378,6 @@ class Game:
         self.compute_fov()   # fog may have changed
 
     def compute_fov(self):
-        """Real FOV builds `seen` (map memory) either way. With fog off,
-        `visible` then becomes the whole map, so toggling fog off and on
-        doesn't reveal the level for free."""
         self.visible = set()
         r = FOV_RADIUS
         for dy in range(-r, r + 1):
@@ -393,8 +390,6 @@ class Game:
                 if self._los(self.px, self.py, x, y):
                     self.visible.add((x, y))
                     self.seen.add((x, y))
-        if not self.settings['fog']:
-            self.visible = {(x, y) for y in range(H) for x in range(W)}
 
     # ---- actions -----------------------------------------------------------
 
@@ -522,6 +517,8 @@ class Game:
         if (x, y) == (self.px, self.py):
             return "You. HP %d/%d, Dmg %d." % (self.hp, self.max_hp, self.p_dmg)
         if (x, y) not in self.seen:
+            if not self.settings['fog'] and self.tiles[y][x] == '#':
+                return "A wall (remembered)."
             return "Unexplored."
         if (x, y) in self.visible:
             m = self.monster_at(x, y)
@@ -799,12 +796,16 @@ def hp_color(hp, max_hp):
 def tile_glyph(g, x, y):
     """(char, colour) to draw at (x, y). Pure, so the fog rules are tested.
 
-    Never-seen tiles are blank, walls included (fog of war). Seen-but-not-
-    visible tiles are drawn dim from memory, without monsters or items.
+    Never-seen tiles are blank, walls included (fog of war). With fog off,
+    every wall is drawn, so you see the layout, but floor, items and
+    monsters still need your light. Seen-but-not-visible tiles are drawn
+    dim from memory, without monsters or items.
     """
     vis = (x, y) in g.visible
     mem = (x, y) in g.seen
     if not (vis or mem):
+        if not g.settings['fog'] and g.tiles[y][x] == '#':
+            return '#', COL_WALL_MEM
         return ' ', 250
     t = g.tiles[y][x]
     if t == '#':
@@ -905,7 +906,7 @@ def help_pages(g):
 
 
 OPTIONS = [   # (setting key, label, what it does)
-    ('fog', 'Fog of war', 'off: see the whole map'),
+    ('fog', 'Fog of war', 'off: show every wall (the layout)'),
     ('difficulty', 'Difficulty', 'monster HP and Dmg x0.75/1/1.25'),
     ('slow_orcs', 'Slow orcs', 'orcs move every other turn'),
     ('regen', 'HP regen', '1 HP every %d turns' % REGEN_TURNS),
@@ -1632,12 +1633,17 @@ def test_settings_defaults_and_custom():
     assert g.custom, 'run used a non-default setting but is not marked'
 
 
-def test_fog_off_shows_everything():
+def test_fog_off_shows_walls_only():
     g = Game(3, {'fog': False})
     assert g.custom
-    far = [m for m in g.monsters]
-    assert far and all(g.can_see_monster(m) or m['hidden'] for m in far)
-    assert tile_glyph(g, 0, 0)[0] == '#', 'map corner not drawn with fog off'
+    assert tile_glyph(g, 0, 0)[0] == '#', 'unseen wall hidden with fog off'
+    dark_floor = [(x, y) for y in range(H) for x in range(W)
+                  if g.tiles[y][x] == '.' and (x, y) not in g.seen]
+    assert dark_floor and all(tile_glyph(g, x, y)[0] == ' '
+                              for x, y in dark_floor), 'unlit floor drawn'
+    far = [m for m in g.monsters if (m['x'], m['y']) not in g.visible]
+    assert far and not any(g.can_see_monster(m) for m in far), \
+        'monster outside your light is visible'
 
 
 def test_difficulty_slow_regen_settings():
@@ -1699,7 +1705,6 @@ def test_fog_toggle_no_free_reveal():
     g = Game(3)
     seen0 = set(g.seen)
     g.set_setting('fog', False)
-    assert len(g.visible) == W * H
     g.set_setting('fog', True)
     assert g.seen == seen0, 'toggling fog revealed the map'
 
@@ -1924,7 +1929,7 @@ def run_tests():
         ('two items on one tile; stairs under items', test_two_items_one_tile),
         ('settings: defaults, invalid, custom marking',
          test_settings_defaults_and_custom),
-        ('fog off shows everything', test_fog_off_shows_everything),
+        ('fog off shows walls only', test_fog_off_shows_walls_only),
         ('difficulty, slow orcs and regen settings',
          test_difficulty_slow_regen_settings),
         ('map scroll reveals the layout', test_map_scroll),
