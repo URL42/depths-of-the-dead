@@ -36,6 +36,8 @@ W = 64            # map width
 H = 22            # map height
 FOV_RADIUS = 8
 MAX_POTIONS = 3
+LOSE_TRACK_TURNS = 5   # turns out of sight before a monster gives up
+REGEN_TURNS = 5        # you regain 1 HP every this many turns
 
 MONSTER_TYPES = {
     # kind:      glyph  hp  dmg  xp  wake  flee?  fast-chance
@@ -87,10 +89,10 @@ class Game:
         self.depth = 1
         self.level = 1
         self.xp = 0
-        self.xp_next = 12
+        self.xp_next = 10
         self.max_hp = 24
         self.hp = 24
-        self.p_dmg = 3
+        self.p_dmg = 4
         self.score = 0
         self.kills = 0
         self.msgs = []
@@ -105,6 +107,7 @@ class Game:
         self.rooms = []
         self.links = []      # (room index, room index) pairs joined by tunnels
         self.potions = 0
+        self.turns = 0       # player turns taken; drives HP regen
         self.flash = set()   # tiles hit this turn; the renderer highlights them
         self.killer = None   # kind of the last monster that hit the player
         self._gen_level()
@@ -227,7 +230,9 @@ class Game:
         return {'kind': kind, 'glyph': base['glyph'], 'x': x, 'y': y,
                 'hp': hp, 'max_hp': hp, 'dmg': dmg, 'xp': base['xp'],
                 'wake': base['wake'], 'flee': base['flee'],
-                'fast': base['fast'], 'awake': False}
+                'fast': base['fast'], 'awake': False,
+                'tx': x, 'ty': y,   # where it last saw the player
+                'lost': 0}          # turns since it last saw the player
 
     # ---- queries ---------------------------------------------------------
 
@@ -317,7 +322,7 @@ class Game:
             self.max_hp += 4
             self.p_dmg += 1
             self.hp = min(self.max_hp, self.hp + 10)
-            self.xp_next = self.level * 12
+            self.xp_next = self.level * 10
             self.say("You feel stronger! Level %d." % self.level, 'good')
 
     def check_pickup(self):
@@ -419,12 +424,13 @@ class Game:
         return False
 
     def _chase_step(self, m, allow_attack):
-        """One step toward the player, or an attack if adjacent.
+        """One step toward the monster's target (tx, ty), or an attack if the
+        step lands on the player.
 
         Returns True as soon as the monster attacks or moves, so it never
         takes more than one step per call.
         """
-        px, py = self.px, self.py
+        px, py = m['tx'], m['ty']
         adx, ady = abs(px - m['x']), abs(py - m['y'])
         sx, sy = sign(px - m['x']), sign(py - m['y'])
         # Diagonal first (it closes both gaps), then straight steps, longer
@@ -445,7 +451,7 @@ class Game:
         return False
 
     def _monster_act(self, m, allow_attack=True):
-        px, py = self.px, self.py
+        px, py = m['tx'], m['ty']   # where it thinks you are
 
         if m['flee'] and m['hp'] <= 3:
             # Wounded rats try to increase distance; cornered, they fight.
@@ -468,20 +474,40 @@ class Game:
         if moved and m['fast'] and self.rng.random() < m['fast']:
             self._chase_step(m, allow_attack=False)
 
+    def _sees_player(self, m, radius):
+        """Within radius and in line of sight. The line is traced from the
+        player, like FOV, so if you can see it, it can see you."""
+        dx, dy = self.px - m['x'], self.py - m['y']
+        return (dx * dx + dy * dy <= radius * radius
+                and self._los(self.px, self.py, m['x'], m['y']))
+
     def monsters_turn(self):
         for m in list(self.monsters):
             if m not in self.monsters:
                 continue
             if not m['awake']:
-                if abs(self.px - m['x']) + abs(self.py - m['y']) <= m['wake']:
-                    m['awake'] = True
-                else:
+                # Asleep: wakes only on *seeing* you within its wake radius.
+                if not self._sees_player(m, m['wake']):
+                    continue
+                m['awake'] = True
+                self.say("The %s notices you!" % m['kind'], 'warn')
+            # Awake: chases what it can see (FOV range), else your last
+            # known spot; gives up after LOSE_TRACK_TURNS out of sight.
+            if self._sees_player(m, FOV_RADIUS):
+                m['tx'], m['ty'], m['lost'] = self.px, self.py, 0
+            else:
+                m['lost'] += 1
+                if m['lost'] > LOSE_TRACK_TURNS:
+                    m['awake'] = False
                     continue
             self._monster_act(m)
 
     def end_turn(self):
         """Everything that happens after the player's action."""
         self.monsters_turn()
+        self.turns += 1
+        if self.turns % REGEN_TURNS == 0 and 0 < self.hp < self.max_hp:
+            self.hp += 1
         self.compute_fov()
 
 
@@ -511,7 +537,8 @@ COL_ITEM = {'potion': 196, 'whetstone': 250, 'charm': 201}
 COL_HP_OK = 71
 COL_HP_LOW = 178
 COL_HP_CRIT = 160
-COL_MSG = {'info': 250, 'hurt': 203, 'kill': 220, 'good': 114}
+COL_MSG = {'info': 250, 'hurt': 203, 'kill': 220, 'good': 114, 'warn': 208}
+COL_MON_ASLEEP = 242
 COL_HIGHLIGHT = 220
 
 
@@ -551,7 +578,8 @@ def tile_glyph(g, x, y):
             ch, col = ITEM_TYPES[it['kind']], COL_ITEM[it['kind']]
         m = g.monster_at(x, y)
         if m is not None:
-            ch, col = m['glyph'], COL_MON[m['kind']]
+            ch = m['glyph']
+            col = COL_MON[m['kind']] if m['awake'] else COL_MON_ASLEEP
         if (x, y) == (g.px, g.py):
             ch, col = '@', COL_PLAYER
     return ch, col
@@ -570,6 +598,7 @@ def help_lines(g):
         % (g.hp, g.max_hp, g.p_dmg, g.level, g.xp, g.xp_next),
         '        Every hit you land does Dmg damage. Kills give XP.',
         '        Level up: +4 max HP, +1 Dmg and heals 10 HP.',
+        '        You regain 1 HP every %d turns.' % REGEN_TURNS,
         'Pack    Potions %d/%d. Potions are the only thing you carry.'
         % (g.potions, MAX_POTIONS),
         '',
@@ -580,7 +609,9 @@ def help_lines(g):
         '',
         'Foes    stats at depth %d. They grow 2 HP per depth and'
         % g.depth,
-        '        1 Dmg every 2 depths. They wake when you get near.',
+        '        1 Dmg every 2 depths. Dim = asleep. They wake if they',
+        '        see you nearby, give up after %d turns out of sight.'
+        % LOSE_TRACK_TURNS,
         '        %s  %-8s %3s  %3s  %s' % (' ', '', 'HP', 'Dmg', ''),
     ]
     for kind, base in MONSTER_TYPES.items():
@@ -960,6 +991,8 @@ def test_monster_one_step_per_turn():
     g.px, g.py = 10, 5
     m = g._make_monster('orc', 4, 10)
     m['awake'] = True
+    # round the corner it can't see you; give it your last known spot
+    m['tx'], m['ty'] = g.px, g.py
     g.monsters.append(m)
     g.monsters_turn()
     # With diagonal moves the single legal step is the diagonal (5, 9).
@@ -980,6 +1013,8 @@ def test_monster_one_step_walled_diagonal():
     g.px, g.py = 10, 5
     m = g._make_monster('orc', 3, 10)
     m['awake'] = True
+    # round the corner it can't see you; give it your last known spot
+    m['tx'], m['ty'] = g.px, g.py
     g.monsters.append(m)
     g.monsters_turn()
     assert (m['x'], m['y']) == (4, 10), \
@@ -998,6 +1033,47 @@ def test_fog_of_war():
     g.items.append({'kind': 'potion', 'x': 4, 'y': 10})
     g.visible = set()   # walked away: remembered, but items hidden
     assert tile_glyph(g, 4, 10)[0] == '.', 'remembered tile showed an item'
+
+
+def test_stealth_wake_and_lose_track():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 30)
+    g.tiles[10][5] = '#'                 # wall between player and orc
+    g.px, g.py = 3, 10
+    m = g._make_monster('orc', 7, 10)    # 4 away, wake radius 6
+    g.monsters.append(m)
+    g.monsters_turn()
+    assert not m['awake'], 'orc woke through a wall'
+    g.tiles[10][5] = '.'
+    g.monsters_turn()
+    assert m['awake'], 'orc in plain sight did not wake'
+    assert g.msgs[-1] == ('The orc notices you!', 'warn')
+    assert (m['tx'], m['ty']) == (3, 10)
+    # break line of sight; it walks to the last known spot, then gives up
+    g.tiles[10][5] = '#'
+    g.px, g.py = 1, 10
+    for _ in range(LOSE_TRACK_TURNS):
+        g.monsters_turn()
+        assert m['awake'], 'gave up too early'
+    assert (m['x'], m['y']) == (6, 10), 'did not head for last known spot'
+    g.monsters_turn()
+    assert not m['awake'], 'never lost track of the player'
+
+
+def test_regen():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 5)
+    g.px, g.py = 1, 10
+    g.hp = 10
+    for _ in range(REGEN_TURNS - 1):
+        g.end_turn()
+    assert g.hp == 10, 'regenerated too early'
+    g.end_turn()
+    assert g.hp == 11, 'no regen after %d turns' % REGEN_TURNS
+    g.hp = g.max_hp
+    for _ in range(REGEN_TURNS):
+        g.end_turn()
+    assert g.hp == g.max_hp, 'regen went past max HP'
 
 
 def test_monster_diagonal_attack_and_move():
@@ -1141,6 +1217,9 @@ def run_tests():
         ('monster one step, diagonal walled off',
          test_monster_one_step_walled_diagonal),
         ('fog of war hides unseen tiles', test_fog_of_war),
+        ('stealth: wake on sight, lose track',
+         test_stealth_wake_and_lose_track),
+        ('HP regen', test_regen),
         ('monster attacks and moves diagonally',
          test_monster_diagonal_attack_and_move),
         ('levels have extra loop tunnels', test_levels_have_loops),
