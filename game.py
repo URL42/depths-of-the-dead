@@ -12,6 +12,7 @@ Controls:
   d                                               : drink a potion
   t then a direction                              : throw a dagger
   x                                               : look around (no turn)
+  o                                               : options (fog, difficulty...)
   q                                               : quit (the run is still scored)
   Stepping onto '>' takes stairs to the next depth. Permadeath applies.
   High scores are kept in ~/.depths_scores.json.
@@ -77,8 +78,20 @@ ITEM_TYPES = {
     'charm':     '*',
     'amulet':    '"',
     'dagger':    ')',
+    'scroll':    '?',
 }
-RANDOM_ITEMS = ['potion', 'whetstone', 'charm', 'dagger']  # never the amulet
+# Random floor items; repeats weight the odds. Never the amulet.
+RANDOM_ITEMS = ['potion'] * 3 + ['whetstone'] * 2 + ['charm'] * 2 + \
+    ['dagger'] * 2 + ['scroll']
+
+# Settings. Defaults keep every feature on; see options_menu() for the screen.
+DEFAULT_SETTINGS = {'fog': True, 'difficulty': 'normal',
+                    'slow_orcs': True, 'regen': True}
+SETTING_CHOICES = {'fog': [True, False],
+                   'difficulty': ['easy', 'normal', 'hard'],
+                   'slow_orcs': [True, False],
+                   'regen': [True, False]}
+DIFFICULTY_SCALE = {'easy': 0.75, 'normal': 1.0, 'hard': 1.25}
 
 
 def sign(v):
@@ -99,10 +112,13 @@ def kinds_at(depth):
     return kinds
 
 
-def monster_stats(kind, depth):
-    """(hp, dmg) for a monster kind at a depth. The single scaling rule."""
+def monster_stats(kind, depth, scale=1.0):
+    """(hp, dmg) for a monster kind at a depth, times the difficulty scale
+    (rounded half up, at least 1). The single scaling rule."""
     base = MONSTER_TYPES[kind]
-    return base['hp'] + 2 * (depth - 1), base['dmg'] + (depth - 1) // 2
+    hp = base['hp'] + 2 * (depth - 1)
+    dmg = base['dmg'] + (depth - 1) // 2
+    return max(1, int(hp * scale + 0.5)), max(1, int(dmg * scale + 0.5))
 
 
 def potion_heal(max_hp):
@@ -112,7 +128,13 @@ def potion_heal(max_hp):
 class Game:
     """All game rules. Deterministic given a seed. Contains zero I/O."""
 
-    def __init__(self, seed):
+    def __init__(self, seed, settings=None):
+        self.settings = dict(DEFAULT_SETTINGS)
+        for k, v in (settings or {}).items():
+            if v in SETTING_CHOICES.get(k, ()):
+                self.settings[k] = v
+        # Any non-default setting during the run marks its score entry.
+        self.custom = self.settings != DEFAULT_SETTINGS
         self.seed = seed
         self.rng = random.Random(seed)
         self.depth = 1
@@ -270,11 +292,13 @@ class Game:
 
     def _make_monster(self, kind, x, y):
         base = MONSTER_TYPES[kind]
-        hp, dmg = monster_stats(kind, self.depth)
+        hp, dmg = monster_stats(kind, self.depth,
+                                DIFFICULTY_SCALE[self.settings['difficulty']])
         return {'kind': kind, 'glyph': base['glyph'], 'x': x, 'y': y,
                 'hp': hp, 'max_hp': hp, 'dmg': dmg, 'xp': base['xp'],
                 'wake': base['wake'], 'flee': base['flee'],
-                'fast': base['fast'], 'slow': base['slow'], 'tick': False,
+                'fast': base['fast'], 'tick': False,
+                'slow': base['slow'] and self.settings['slow_orcs'],
                 'awake': False,
                 'tx': x, 'ty': y,   # where it last saw the player
                 'lost': 0,          # turns since it last saw the player
@@ -340,8 +364,18 @@ class Game:
                 return False
         return True
 
+    def set_setting(self, key, value):
+        self.settings[key] = value
+        if self.settings != DEFAULT_SETTINGS:
+            self.custom = True
+        self.compute_fov()   # fog may have changed
+
     def compute_fov(self):
         self.visible = set()
+        if not self.settings['fog']:   # fog off: you see everything
+            self.visible = {(x, y) for y in range(H) for x in range(W)}
+            self.seen |= self.visible
+            return
         r = FOV_RADIUS
         for dy in range(-r, r + 1):
             for dx in range(-r, r + 1):
@@ -412,10 +446,23 @@ class Game:
             self.max_hp += 2
             self.hp += 2
             self.say("A vital charm. +2 max HP.", 'good')
+        elif it['kind'] == 'scroll':
+            self._reveal_layout()
+            self.say("The scroll reveals this level's layout.", 'good')
         elif it['kind'] == 'amulet':
             self.won = True
             self.score += WIN_BONUS
             self.say("You take the Amulet! You have won!", 'kill')
+
+    def _reveal_layout(self):
+        """Mark every open tile, and every wall touching one, as seen."""
+        for y in range(H):
+            for x in range(W):
+                if self.tiles[y][x] != '#':
+                    for dy in (-1, 0, 1):
+                        for dx in (-1, 0, 1):
+                            if 0 <= x + dx < W and 0 <= y + dy < H:
+                                self.seen.add((x + dx, y + dy))
 
     def drink(self):
         """Drink a potion from the pack. Returns True if it used a turn."""
@@ -483,6 +530,7 @@ class Game:
                     'whetstone': "A whetstone: +1 Dmg, permanent.",
                     'charm': "A charm: +2 max HP, permanent.",
                     'dagger': "A dagger: t throws it.",
+                    'scroll': "A map scroll: reveals this level.",
                     'amulet': "The Amulet! Kill the lich, then take it.",
                 }[it['kind']][:-1] + on + '.'
         t = self.tiles[y][x]
@@ -685,7 +733,8 @@ class Game:
         """Everything that happens after the player's action."""
         self.monsters_turn()
         self.turns += 1
-        if self.turns % REGEN_TURNS == 0 and 0 < self.hp < self.max_hp:
+        if (self.settings['regen'] and self.turns % REGEN_TURNS == 0
+                and 0 < self.hp < self.max_hp):
             self.hp += 1
         self.compute_fov()
 
@@ -714,7 +763,7 @@ COL_PLAYER = 230
 COL_MON = {'rat': 173, 'orc': 208, 'wraith': 51, 'lich': 135,
            'slime': 70, 'archer': 179, 'shade': 99}
 COL_ITEM = {'potion': 196, 'whetstone': 250, 'charm': 201, 'amulet': 226,
-            'dagger': 252}
+            'dagger': 252, 'scroll': 229}
 COL_HP_OK = 71
 COL_HP_LOW = 178
 COL_HP_CRIT = 160
@@ -775,13 +824,15 @@ def help_pages(g):
         % FINAL_DEPTH,
         'Move    hjkl or arrows, yubn diagonals. Walk into a foe to',
         '        attack it. Step onto > to go one depth deeper.',
-        'Keys    . wait  d drink  t throw  x look  ? help  q quit',
+        'Keys    . wait   d drink   t throw   x look',
+        '        o options   ? help   q quit',
         '',
         'You     HP %d/%d   Dmg %d   Level %d   XP %d/%d'
         % (g.hp, g.max_hp, g.p_dmg, g.level, g.xp, g.xp_next),
         '        Every hit you land does Dmg damage. Kills give XP.',
         '        Level up: +4 max HP, +1 Dmg and heals 10 HP.',
-        '        You regain 1 HP every %d turns.' % REGEN_TURNS,
+        ('        You regain 1 HP every %d turns.' % REGEN_TURNS
+         if g.settings['regen'] else '        HP regen is off (o: options).'),
         'Pack    Potions %d/%d, daggers %d/%d (status bar: !%d )%d).'
         % (g.potions, MAX_POTIONS, g.daggers, MAX_DAGGERS, g.potions,
            g.daggers),
@@ -793,6 +844,7 @@ def help_pages(g):
         '        )  dagger     t + direction throws it %d tiles for'
         % THROW_RANGE,
         '                      your Dmg; walk over it to pick it up',
+        '        ?  map scroll reveals the layout of this level',
         '        "  amulet     depth %d: kill the lich, then take it'
         % FINAL_DEPTH,
         '',
@@ -801,21 +853,22 @@ def help_pages(g):
     page2 = [
         'DEPTHS OF THE DEAD: foes (2/2)               any key: back',
         '',
-        'Foes    stats at depth %d. They grow 2 HP per depth and'
-        % g.depth,
+        'Foes    stats at depth %d, %s. They grow 2 HP per depth and'
+        % (g.depth, g.settings['difficulty']),
         '        1 Dmg every 2 depths. Dim = asleep. They wake if they',
         '        see you nearby, give up after %d turns out of sight.'
         % LOSE_TRACK_TURNS,
         '',
         '        %s  %-8s %3s  %3s  %s' % (' ', '', 'HP', 'Dmg', ''),
     ]
+    scale = DIFFICULTY_SCALE[g.settings['difficulty']]
     for kind, base in MONSTER_TYPES.items():
         notes = []
         if base.get('boss'):
-            hp, dmg = monster_stats(kind, FINAL_DEPTH)
+            hp, dmg = monster_stats(kind, FINAL_DEPTH, scale)
             notes.append('guards the amulet on depth %d' % FINAL_DEPTH)
         else:
-            hp, dmg = monster_stats(kind, g.depth)
+            hp, dmg = monster_stats(kind, g.depth, scale)
             first = next(d for d in range(1, 100) if kind in kinds_at(d))
             if g.depth < first:
                 notes.append('depth %d+' % first)
@@ -823,7 +876,7 @@ def help_pages(g):
             notes.append('flees when hurt')
         if base['fast']:
             notes.append('sometimes moves twice')
-        if base['slow']:
+        if base['slow'] and g.settings['slow_orcs']:
             notes.append('slow, can be outrun')
         if base.get('splits'):
             notes.append('splits when hit')
@@ -838,6 +891,36 @@ def help_pages(g):
     page2.append('')
     page2.append(('In view ' + (', '.join(in_view) or 'no foes'))[:W - 1])
     return [page1, page2]
+
+
+OPTIONS = [   # (setting key, label, what it does)
+    ('fog', 'Fog of war', 'off: see the whole map'),
+    ('difficulty', 'Difficulty', 'monster HP and Dmg x0.75/1/1.25'),
+    ('slow_orcs', 'Slow orcs', 'orcs move every other turn'),
+    ('regen', 'HP regen', '1 HP every %d turns' % REGEN_TURNS),
+]
+
+
+def options_lines(settings, cursor):
+    """The options screen as plain lines, all under W. Pure, so tested."""
+    def show(v):
+        return {True: 'on', False: 'off'}.get(v, v)
+    lines = ['DEPTHS OF THE DEAD: options            o, q or Esc: back', '']
+    for i, (key, label, what) in enumerate(OPTIONS):
+        mark = '>' if i == cursor else ' '
+        default = '' if settings[key] == DEFAULT_SETTINGS[key] else '*'
+        lines.append('%s %-11s %-7s %-1s %s'
+                     % (mark, label, show(settings[key]), default, what))
+    lines += [
+        '',
+        'j/k or up/down: choose.  h/l, left/right, space, Enter: change.',
+        '',
+        'Settings are saved for future runs. Difficulty and slow orcs',
+        'apply to monsters from the next depth on. * = not the default;',
+        'a run that uses any non-default setting is marked + in the',
+        'high scores.',
+    ]
+    return lines
 
 
 def status_lines(g):
@@ -955,6 +1038,9 @@ class Terminal:
         sys.stdout.write(''.join(out))
         sys.stdout.flush()
 
+    def render_options(self, lines):
+        self.render_help(lines)
+
     def render_summary(self, entry, table, rank, error):
         """Game-over screen: this run, then the top-10 table."""
         out = ['\x1b[H\x1b[2J\n']
@@ -966,17 +1052,21 @@ class Terminal:
             col = COL_MSG['hurt']
         out.append('  %sDEPTHS OF THE DEAD: %s on depth %d\x1b[0m\n\n'
                    % (fg(col), entry['cause'], entry['depth']))
+        tags = [t for t, on in (('seeded', entry['seeded']),
+                                ('custom', entry.get('custom'))) if on]
         out.append('  Score %d   Level %d   Kills %d   Seed %d%s\n\n'
                    % (entry['score'], entry['level'], entry['kills'],
-                      entry['seed'], ' (seeded)' if entry['seeded'] else ''))
+                      entry['seed'], ' (%s)' % ', '.join(tags) if tags else ''))
         out.append('  Best runs\n')
         fmt = '  %2s  %5s  %5s  %3s  %-18s  %s'
         out.append(fmt % ('#', 'Score', 'Depth', 'Lvl', 'Cause', 'Date') + '\n')
         for i, e in enumerate(table):
             line = fmt % (i + 1, e['score'], e['depth'], e['level'],
                           str(e.get('cause', ''))[:18], e.get('date', ''))
-            if e.get('seeded'):
-                line += ' *'
+            marks = ('*' if e.get('seeded') else '') + \
+                ('+' if e.get('custom') else '')
+            if marks:
+                line += ' ' + marks
             if i == rank:   # mark with '>' in the margin; keeps it 64 wide
                 line = fg(COL_HIGHLIGHT) + '>' + line[1:] + '\x1b[0m'
             out.append(line + '\n')
@@ -984,7 +1074,7 @@ class Terminal:
             out.append("  This run didn't make the top %d.\n" % MAX_SCORES)
         if error:
             out.append('  Could not save scores: %s\n' % error[:48])
-        out.append('\n  * seeded run.     r  play again     q  quit\n')
+        out.append('\n  * seeded  + custom settings    r  play again   q  quit\n')
         sys.stdout.write(''.join(out))
         sys.stdout.flush()
 
@@ -1019,7 +1109,8 @@ def with_article(noun):
 def make_entry(game, cause, seeded):
     return {'score': game.score, 'depth': game.depth, 'level': game.level,
             'kills': game.kills, 'cause': cause, 'seed': game.seed,
-            'seeded': seeded, 'date': time.strftime('%Y-%m-%d')}
+            'seeded': seeded, 'custom': game.custom,
+            'date': time.strftime('%Y-%m-%d')}
 
 
 def insert_score(table, entry):
@@ -1065,6 +1156,37 @@ def save_scores(table, path=SCORE_FILE):
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(table, f, indent=1)
     os.replace(tmp, path)
+
+
+SETTINGS_FILE = os.path.join(os.path.expanduser('~'), '.depths_settings.json')
+
+
+def load_settings(path=SETTINGS_FILE):
+    """Saved settings over the defaults. Unknown keys and bad values are
+    ignored; a missing, unreadable or corrupt file gives the defaults."""
+    settings = dict(DEFAULT_SETTINGS)
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return settings
+    if isinstance(data, dict):
+        for k, v in data.items():
+            if v in SETTING_CHOICES.get(k, ()):
+                settings[k] = v
+    return settings
+
+
+def save_settings(settings, path=SETTINGS_FILE):
+    """Atomic write, like save_scores. Returns an error message or None."""
+    try:
+        tmp = path + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(settings, f, indent=1)
+        os.replace(tmp, path)
+    except OSError as e:
+        return str(e)
+    return None
 
 
 def record_run(entry, path=SCORE_FILE):
@@ -1489,6 +1611,79 @@ def test_two_items_one_tile():
     assert g.describe(5, 10) == 'A dagger: t throws it (on the stairs).'
 
 
+def test_settings_defaults_and_custom():
+    g = Game(1)
+    assert g.settings == DEFAULT_SETTINGS and not g.custom
+    g = Game(1, {'difficulty': 'insane', 'bogus': 1})   # ignored
+    assert g.settings == DEFAULT_SETTINGS and not g.custom
+    g.set_setting('regen', False)
+    g.set_setting('regen', True)                       # back to default
+    assert g.custom, 'run used a non-default setting but is not marked'
+
+
+def test_fog_off_shows_everything():
+    g = Game(3, {'fog': False})
+    assert g.custom
+    far = [m for m in g.monsters]
+    assert far and all(g.can_see_monster(m) or m['hidden'] for m in far)
+    assert tile_glyph(g, 0, 0)[0] == '#', 'map corner not drawn with fog off'
+
+
+def test_difficulty_slow_regen_settings():
+    assert monster_stats('orc', 1, 0.75) == (11, 3)    # 10.5 -> 11, 3.0
+    assert monster_stats('orc', 1, 1.25) == (18, 5)    # 17.5 -> 18, 5.0
+    assert monster_stats('rat', 1, 0.1) == (1, 1), 'stats can hit zero'
+    easy = Game(1, {'difficulty': 'easy', 'slow_orcs': False})
+    o = easy._make_monster('orc', 1, 1)
+    assert (o['max_hp'], o['dmg']) == (11, 3) and not o['slow']
+    g = Game(1, {'regen': False})
+    g.tiles = [['#'] * W for _ in range(H)]
+    g.monsters = []
+    g.hp = 10
+    for _ in range(REGEN_TURNS * 2):
+        g.end_turn()
+    assert g.hp == 10, 'regen happened with regen off'
+
+
+def test_map_scroll():
+    g = Game(5)
+    g.monsters = []
+    g.items = [{'kind': 'scroll', 'x': g.px, 'y': g.py}]
+    sx, sy = g.stairs
+    g.check_pickup()
+    assert (sx, sy) in g.seen, 'scroll did not reveal the stairs'
+    deep_rock = [(x, y) for y in range(1, H - 1) for x in range(1, W - 1)
+                 if all(g.tiles[y + dy][x + dx] == '#'
+                        for dy in (-1, 0, 1) for dx in (-1, 0, 1))]
+    assert deep_rock and not any(t in g.seen for t in deep_rock), \
+        'scroll revealed solid rock'
+
+
+def test_options_screen_fits():
+    for cursor in range(len(OPTIONS)):
+        st = dict(DEFAULT_SETTINGS, difficulty='normal', fog=False)
+        lines = options_lines(st, cursor)
+        assert len(lines) + 1 <= NEED_ROWS
+        for line in lines:
+            assert len(line) + 1 <= W, 'options line too wide: %r' % line
+
+
+def test_settings_file_io():
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'settings.json')
+        assert load_settings(p) == DEFAULT_SETTINGS
+        st = dict(DEFAULT_SETTINGS, fog=False, difficulty='hard')
+        assert save_settings(st, p) is None
+        assert load_settings(p) == st, 'settings round trip failed'
+        with open(p, 'w') as f:
+            f.write('{"fog": "maybe", "difficulty": "easy"')   # corrupt
+        assert load_settings(p) == DEFAULT_SETTINGS
+        with open(p, 'w') as f:
+            f.write('{"fog": "maybe", "difficulty": "easy"}')  # one bad value
+        assert load_settings(p) == dict(DEFAULT_SETTINGS, difficulty='easy')
+
+
 def test_regen():
     g = _blank_game()
     _carve_row(g, 10, 1, 5)
@@ -1701,6 +1896,14 @@ def run_tests():
         ('amulet bound until the lich dies',
          test_amulet_bound_until_lich_dies),
         ('two items on one tile; stairs under items', test_two_items_one_tile),
+        ('settings: defaults, invalid, custom marking',
+         test_settings_defaults_and_custom),
+        ('fog off shows everything', test_fog_off_shows_everything),
+        ('difficulty, slow orcs and regen settings',
+         test_difficulty_slow_regen_settings),
+        ('map scroll reveals the layout', test_map_scroll),
+        ('options screen fits', test_options_screen_fits),
+        ('settings file load/save/corrupt', test_settings_file_io),
         ('monster attacks and moves diagonally',
          test_monster_diagonal_attack_and_move),
         ('levels have extra loop tunnels', test_levels_have_loops),
@@ -1780,6 +1983,10 @@ def play(game, term):
         if key == 'x':
             look_mode(game, term)
             continue
+        if key == 'o':
+            options_menu(game, term)
+            sys.stdout.write('\x1b[2J')
+            continue
         acted = False
         if key == 't':
             acted = throw_prompt(game, term)
@@ -1805,6 +2012,27 @@ def throw_prompt(game, term):
         return game.throw(*MOVES[k])
     game.say("Never mind.")
     return False
+
+
+def options_menu(game, term):
+    """Change settings; each change applies now and is saved."""
+    cursor = 0
+    while True:
+        term.render_options(options_lines(game.settings, cursor))
+        k = term.wait_key()
+        if k in ('o', 'q', 'esc'):
+            return
+        if k in ('j', 'down'):
+            cursor = (cursor + 1) % len(OPTIONS)
+        elif k in ('k', 'up'):
+            cursor = (cursor - 1) % len(OPTIONS)
+        elif k in ('h', 'left', 'l', 'right', ' ', '\n', '\r'):
+            key = OPTIONS[cursor][0]
+            choices = SETTING_CHOICES[key]
+            step = -1 if k in ('h', 'left') else 1
+            i = choices.index(game.settings[key])
+            game.set_setting(key, choices[(i + step) % len(choices)])
+            save_settings(game.settings)
 
 
 def look_mode(game, term):
@@ -1868,11 +2096,13 @@ def main():
         sys.exit('Depths of the Dead ' + problem)
 
     seeded = args.seed is not None
+    settings = load_settings()
     term = Terminal()
     try:
         while True:
             seed = args.seed if seeded else random.randrange(1, 10 ** 6)
-            game = Game(seed)
+            game = Game(seed, settings)
+            settings = game.settings   # options changed in-game carry over
             sys.stdout.write('\x1b[?25l\x1b[2J')
             sys.stdout.flush()
             outcome = play(game, term)

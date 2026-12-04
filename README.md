@@ -38,6 +38,7 @@ macOS and Linux. Windows has a code path but hasn't been tested.
 | `d` | drink a potion |
 | `t` + direction | throw a dagger |
 | `x` | look around: move a cursor to inspect tiles (no turn) |
+| `o` | options |
 | `?` | help: your stats, items, and monster stats at this depth |
 | `q` | quit (the run is still scored) |
 
@@ -68,7 +69,21 @@ drawn dim. You regain 1 HP every 5 turns.
 | `/` | whetstone | +1 damage, permanent |
 | `*` | charm | +2 max HP, permanent |
 | `)` | dagger | carry up to 5; `t` throws one; pick it back up |
+| `?` | map scroll | rare: reveals the layout of the current level |
 | `"` | amulet | depth 8: kill the lich, then take it to win |
+
+## Options
+
+Press `o` in the game. Settings are saved to `~/.depths_settings.json`.
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| Fog of war | on | off: see the whole map, monsters and items included |
+| Difficulty | normal | easy / hard: monster HP and damage x0.75 / x1.25 |
+| Slow orcs | on | orcs move every other turn |
+| HP regen | on | regain 1 HP every 5 turns |
+
+A run that uses any non-default setting is marked `+` in the high scores.
 
 ## High scores
 
