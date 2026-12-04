@@ -17,6 +17,7 @@ Architecture:
   - Terminal I/O lives in the Terminal class and main(), guarded by os checks.
 """
 
+import os
 import sys
 import math
 import random
@@ -348,9 +349,36 @@ class Game:
             m['x'], m['y'] = nx, ny
         return False
 
-    def _monster_act(self, m, allow_attack=True):
+    def _chase_step(self, m, allow_attack):
+        """One step toward the player, or an attack if adjacent.
+
+        Returns True as soon as the monster attacks or moves, so it never
+        takes more than one step per call.
+        """
         px, py = self.px, self.py
         adx, ady = abs(px - m['x']), abs(py - m['y'])
+        sx, sy = sign(px - m['x']), sign(py - m['y'])
+        order = []
+        if adx >= ady:
+            if sx:
+                order.append((sx, 0))
+            if sy:
+                order.append((0, sy))
+        else:
+            if sy:
+                order.append((0, sy))
+            if sx:
+                order.append((sx, 0))
+        for dx, dy in order:
+            before = (m['x'], m['y'])
+            if self._monster_step(m, dx, dy, allow_attack):
+                return True
+            if (m['x'], m['y']) != before:
+                return True
+        return False
+
+    def _monster_act(self, m, allow_attack=True):
+        px, py = self.px, self.py
 
         if m['flee'] and m['hp'] <= 3:
             # Wounded rats try to increase distance; cornered, they fight.
@@ -365,29 +393,13 @@ class Game:
                     return
             # cornered: fall through and behave normally
 
-        sx, sy = sign(px - m['x']), sign(py - m['y'])
-        order = []
-        if adx >= ady:
-            if sx:
-                order.append((sx, 0))
-            if sy:
-                order.append((0, sy))
-        else:
-            if sy:
-                order.append((0, sy))
-            if sx:
-                order.append((sx, 0))
-        for dx, dy in order:
-            if self._monster_step(m, dx, dy, allow_attack):
-                return
-            if self._can_walk_to(m, dx, dy):
-                return
-
-        if m['fast'] and self.rng.random() < m['fast']:
-            sx, sy = sign(px - m['x']), sign(py - m['y'])
-            dx, dy = (sx, 0) if adx >= ady else (0, sy)
-            if dx or dy:
-                self._monster_step(m, dx, dy, allow_attack=False)
+        before = (m['x'], m['y'])
+        self._chase_step(m, allow_attack)
+        moved = (m['x'], m['y']) != before
+        # Fast monsters sometimes get a bonus step after a normal move.
+        # The bonus step can close distance but never attacks.
+        if moved and m['fast'] and self.rng.random() < m['fast']:
+            self._chase_step(m, allow_attack=False)
 
     def monsters_turn(self):
         for m in list(self.monsters):
@@ -477,17 +489,19 @@ class Terminal:
                 return {'H': 'up', 'P': 'down', 'K': 'left',
                         'M': 'right'}.get(ch2)
             return ch
+        # Read the raw fd, not sys.stdin: sys.stdin's text buffer can hold
+        # bytes that select() can't see, which drops arrow keys and makes
+        # fast keypresses wait until the next key arrives.
         import select
-        if not select.select([sys.stdin], [], [], 0.03)[0]:
+        if not select.select([self.fd], [], [], 0.03)[0]:
             return None
-        ch = sys.stdin.read(1)
+        ch = os.read(self.fd, 1).decode(errors='ignore')
         if ch == '\x1b':
-            if select.select([sys.stdin], [], [], 0.01)[0]:
-                ch2 = sys.stdin.read(1)
-                if ch2 == '[':
-                    ch3 = sys.stdin.read(1)
+            if select.select([self.fd], [], [], 0.01)[0]:
+                seq = os.read(self.fd, 2).decode(errors='ignore')
+                if seq[:1] == '[':
                     return {'A': 'up', 'B': 'down', 'C': 'right',
-                            'D': 'left'}.get(ch3)
+                            'D': 'left'}.get(seq[1:2])
             return None
         return ch
 
@@ -548,6 +562,8 @@ class Terminal:
 def _blank_game():
     g = Game(1)
     g.tiles = [['#'] * W for _ in range(H)]
+    g.monsters = []   # drop the generated level's monsters and items too
+    g.items = []
     g.msgs = []
     return g
 
@@ -658,20 +674,41 @@ def test_monster_wake_and_flee():
     r['awake'] = True
     g2.monsters.append(r)
     g2.monsters_turn()
-    assert r['x'] == 1, 'wounded rat did not flee (x=%d)' % r['x']
+    assert r['x'] == 2, 'wounded rat did not flee (x=%d)' % r['x']
+    g2.monsters_turn()
+    assert r['x'] == 1, 'wounded rat stopped fleeing (x=%d)' % r['x']
+
+
+def test_monster_one_step_per_turn():
+    # L-shaped corridor: row 10 (x 1..5), column x=5 (y 5..10), row 5 (x 5..10).
+    # The orc steps right into the corner, where its next x-step is a wall.
+    # The old code then took a second step up in the same turn.
+    g = _blank_game()
+    _carve_row(g, 10, 1, 5)
+    _carve_row(g, 5, 5, 10)
+    for y in range(5, 11):
+        g.tiles[y][5] = '.'
+    g.px, g.py = 10, 5
+    m = g._make_monster('orc', 4, 10)
+    m['awake'] = True
+    g.monsters.append(m)
+    g.monsters_turn()
+    assert (m['x'], m['y']) == (5, 10), \
+        'monster moved more than one tile: %s' % ((m['x'], m['y']),)
 
 
 def test_descend_scales_and_regenerates():
     g = Game(7)
+    g.monsters = []   # keep monsters from blocking the step onto the stairs
     sx, sy = g.stairs
-    depth0 = g.depth
-    # walk to an open neighbor of the stairs and step on them
-    g.px, g.py = sx, sy
-    g.depth = depth0
     d0 = g.depth
-    g.try_move(-1 if g.tiles[sy][sx - 1] != '#' else 1, 0)
-    g.px, g.py = sx, sy
-    g.try_move(-1 if g.tiles[sy][sx - 1] != '#' else 1, 0)  # re-enter stairs
+    # stand on an open neighbour of the stairs, then step onto them
+    nbrs = [(dx, dy) for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1))
+            if g.tiles[sy + dy][sx + dx] != '#']
+    assert nbrs, 'stairs have no open neighbour'
+    dx, dy = nbrs[0]
+    g.px, g.py = sx + dx, sy + dy
+    assert g.try_move(-dx, -dy), 'could not step onto stairs'
     assert g.depth == d0 + 1, 'stairs did not descend'
     reach = g.flood_reachable()
     assert g.stairs in reach and g.spawn in reach, 'new level malformed'
@@ -684,6 +721,7 @@ def run_tests():
         ('line of sight / FOV / memory', test_los_and_fov),
         ('bump combat, counterattack, XP, leveling', test_combat_xp_and_leveling),
         ('monster wake radius and flee behaviour', test_monster_wake_and_flee),
+        ('monster takes one step per turn', test_monster_one_step_per_turn),
         ('descend regenerates a connected level', test_descend_scales_and_regenerates),
     ]
     failed = 0
@@ -708,9 +746,33 @@ def run_tests():
 # Main game loop
 # ----------------------------------------------------------------------------
 
+# render() draws H map rows, a blank, 2 messages, a blank and the status bar,
+# plus a blank and the death banner when dead. Its trailing newline leaves the
+# cursor on row H + 8. With fewer rows the terminal scrolls and every
+# home-cursor redraw lands in the wrong place.
+NEED_COLS, NEED_ROWS = W, H + 8
+
+
+def terminal_problem():
+    """Return a reason the game can't draw here, or None if it can."""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return 'needs an interactive terminal (stdin/stdout is not a TTY).'
+    import shutil
+    cols, rows = shutil.get_terminal_size()
+    if cols < NEED_COLS or rows < NEED_ROWS:
+        return ('terminal is %dx%d, needs at least %dx%d. Enlarge the window '
+                'or shrink the font (Cmd/Ctrl -).'
+                % (cols, rows, NEED_COLS, NEED_ROWS))
+    return None
+
+
 def main():
     if '--test' in sys.argv:
         sys.exit(0 if run_tests() else 1)
+
+    problem = terminal_problem()
+    if problem:
+        sys.exit('Depths of the Dead ' + problem)
 
     seed = random.randrange(1, 10 ** 6)
     game = Game(seed)
