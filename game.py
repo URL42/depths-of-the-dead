@@ -14,6 +14,7 @@ Controls:
   x                                               : look around (no turn)
   o                                               : options (fog, difficulty...)
   e                                               : escape (needs an amulet)
+  m                                               : map overview (no turn)
   q                                               : quit (the run is still scored)
   Stepping onto '>' takes stairs to the next depth. Permadeath applies.
   High scores are kept in ~/.depths_scores.json.
@@ -36,8 +37,10 @@ import time
 # Pure rules layer (no terminal I/O in here)
 # ----------------------------------------------------------------------------
 
-W = 64            # map width
-H = 22            # map height
+W = 64            # map width (fits the 64-column screen as is)
+H = 44            # map height; taller than the screen, so the view scrolls
+VIEW_H = 22       # map rows drawn on screen
+AREA_SCALE = H // VIEW_H   # rooms, monsters and items scale with map area
 FOV_RADIUS = 8
 MAX_POTIONS = 3
 LOSE_TRACK_TURNS = 5   # turns out of sight before a monster gives up
@@ -198,7 +201,7 @@ class Game:
         # room chain is connected by construction.
         rooms = []
         attempts = 0
-        while len(rooms) < 12 and attempts < 400:
+        while len(rooms) < 12 * AREA_SCALE and attempts < 400 * AREA_SCALE:
             attempts += 1
             w = rng.randint(4, 9)
             h = rng.randint(3, 6)
@@ -228,7 +231,8 @@ class Game:
         self.links = [(i - 1, i) for i in range(1, len(rooms))]
         extra = [(a, b) for a in range(len(rooms))
                  for b in range(a + 2, len(rooms))]
-        for a, b in rng.sample(extra, min(len(extra), rng.randint(2, 3))):
+        n_extra = rng.randint(2 * AREA_SCALE, 3 * AREA_SCALE)
+        for a, b in rng.sample(extra, min(len(extra), n_extra)):
             ax, ay, aw, ah = rooms[a]
             bx, by, bw, bh = rooms[b]
             self._tunnel(ax + aw // 2, ay + ah // 2, bx + bw // 2, by + bh // 2)
@@ -256,14 +260,14 @@ class Game:
                     occupied.add((lx, ly))
                     break
 
-        n_mon = min(3 + self.depth, 9)
-        n_items = self.rng.randint(3, 5)
+        n_mon = min(3 + self.depth, 9) * AREA_SCALE
+        n_items = self.rng.randint(3 * AREA_SCALE, 5 * AREA_SCALE)
         floor_tiles = [(x, y) for y in range(H) for x in range(W)
                        if self.tiles[y][x] == '.' and (x, y) not in occupied]
 
         placed = 0
         tries = 0
-        while placed < n_mon and tries < 400 and floor_tiles:
+        while placed < n_mon and tries < 400 * AREA_SCALE and floor_tiles:
             tries += 1
             x, y = self.rng.choice(floor_tiles)
             if (x, y) in occupied:
@@ -276,7 +280,7 @@ class Game:
 
         placed = 0
         tries = 0
-        while placed < n_items and tries < 400 and floor_tiles:
+        while placed < n_items and tries < 400 * AREA_SCALE and floor_tiles:
             tries += 1
             x, y = self.rng.choice(floor_tiles)
             if (x, y) in occupied:
@@ -821,6 +825,36 @@ def hp_color(hp, max_hp):
     return COL_HP_CRIT
 
 
+def camera_top(focus_y):
+    """First map row on screen: the view centred on focus_y, clamped so it
+    never shows rows outside the map."""
+    return max(0, min(H - VIEW_H, focus_y - VIEW_H // 2))
+
+
+def overview_lines(g):
+    """The whole map squeezed into VIEW_H rows, two map rows per line.
+    Shows what tile_glyph would (seen tiles, or walls with fog off), with
+    priority @ > stairs > floor > wall. Pure, so tested."""
+    rank = {'@': 4, '>': 3, '.': 2, '#': 1, ' ': 0}
+    lines = []
+    for sy in range(VIEW_H):
+        row = []
+        for x in range(W):
+            best = ' '
+            for y in (2 * sy, 2 * sy + 1):
+                if y >= H:
+                    continue
+                ch = tile_glyph(g, x, y)[0]
+                ch = ch if ch in rank else '.'   # items/monsters: show floor
+                if (x, y) == (g.px, g.py):
+                    ch = '@'
+                if rank[ch] > rank[best]:
+                    best = ch
+            row.append(best)
+        lines.append(''.join(row))
+    return lines
+
+
 def tile_glyph(g, x, y):
     """(char, colour) to draw at (x, y). Pure, so the fog rules are tested.
 
@@ -867,7 +901,7 @@ def help_pages(g):
         'Move    hjkl or arrows, yubn diagonals. Walk into a foe to',
         '        attack it. Step onto > to go one depth deeper.',
         'Keys    . wait   d drink   t throw   x look   e escape',
-        '        o options   ? help   q quit',
+        '        m map overview   o options   ? help   q quit',
         '',
         'You     HP %d/%d   Dmg %d   Level %d   XP %d/%d'
         % (g.hp, g.max_hp, g.p_dmg, g.level, g.xp, g.xp_next),
@@ -1048,7 +1082,8 @@ class Terminal:
         """Draw the map, messages and status. With look=(x, y), show the
         look cursor there and describe the tile instead of the messages."""
         out = ['\x1b[H']
-        for y in range(H):
+        top = camera_top(look[1] if look is not None else g.py)
+        for y in range(top, top + VIEW_H):
             row = []
             for x in range(W):
                 ch, col = tile_glyph(g, x, y)
@@ -1082,6 +1117,17 @@ class Terminal:
         for line in lines:
             out.append(' ' + line + '\n')
         sys.stdout.write(''.join(out))
+        sys.stdout.flush()
+
+    def render_overview(self, g):
+        out = ['\x1b[H']
+        for line in overview_lines(g):
+            out.append(line.replace('@', fg(COL_PLAYER) + '@\x1b[0m')
+                       + '\x1b[K\n')
+        out.append('\x1b[K\n%sOverview of depth %d: the whole map, half height.'
+                   '\x1b[0m\x1b[K\nAny key returns.\x1b[K\n'
+                   % (fg(COL_MSG['info']), g.depth))
+        sys.stdout.write(''.join(out) + '\x1b[J')
         sys.stdout.flush()
 
     def render_options(self, lines):
@@ -1766,6 +1812,41 @@ def test_setting_types_strict():
     assert Game(1, {'fog': 0}).settings['fog'] is True
 
 
+def test_camera_top():
+    assert camera_top(0) == 0 and camera_top(5) == 0, 'top not clamped'
+    assert camera_top(H - 1) == H - VIEW_H, 'bottom not clamped'
+    mid = H // 2
+    top = camera_top(mid)
+    assert top <= mid < top + VIEW_H and top == mid - VIEW_H // 2
+    for y in range(H):
+        t = camera_top(y)
+        assert 0 <= t and t + VIEW_H <= H and t <= y < t + VIEW_H
+
+
+def test_overview():
+    g = Game(6)
+    lines = overview_lines(g)
+    assert len(lines) == VIEW_H and all(len(l) <= W for l in lines)
+    assert sum(l.count('@') for l in lines) == 1, 'player not shown once'
+    assert lines[g.py // 2][g.px] == '@'
+    blank_rows = 0
+    for sy, line in enumerate(lines):
+        if not any((x, y) in g.seen for x in range(W) for y in (2 * sy, 2 * sy + 1)):
+            assert line.strip() == '', 'unexplored rows drawn: %r' % line
+            blank_rows += 1
+    assert blank_rows, 'test needs some unexplored rows'
+    g2 = Game(6, {'fog': False})
+    assert sum(l.count('#') for l in overview_lines(g2)) > \
+        sum(l.count('#') for l in lines), 'fog off overview shows no walls'
+
+
+def test_bigger_levels_scale():
+    rooms = [len(Game(seed).rooms) for seed in range(1, 21)]
+    assert sum(r > 12 for r in rooms) >= 15, 'map not using the space: %s' % rooms
+    g = Game(2)
+    assert len(g.monsters) == min(3 + 1, 9) * AREA_SCALE, len(g.monsters)
+
+
 def test_regen():
     g = _blank_game()
     _carve_row(g, 10, 1, 5)
@@ -1993,6 +2074,9 @@ def run_tests():
         ('stealth: wake on sight, lose track',
          test_stealth_wake_and_lose_track),
         ('HP regen', test_regen),
+        ('camera follows and clamps', test_camera_top),
+        ('map overview', test_overview),
+        ('levels scale with the bigger map', test_bigger_levels_scale),
         ('slow orcs move every other turn', test_slow_orc),
         ('slimes split on non-lethal hits', test_slime_splits),
         ('archers shoot only with line of sight',
@@ -2056,11 +2140,11 @@ def run_tests():
 # Main game loop
 # ----------------------------------------------------------------------------
 
-# render() draws H map rows, a blank, 2 messages, a blank and 2 status lines;
-# its trailing newline leaves the cursor on row H + 7. One spare row on top.
+# render() draws VIEW_H map rows, a blank, 2 messages, a blank and 2 status
+# lines; its trailing newline leaves the cursor on row VIEW_H + 7. One spare.
 # With fewer rows the terminal scrolls and every home-cursor redraw lands in
 # the wrong place. The help and game-over screens fit in the same space.
-NEED_COLS, NEED_ROWS = W, H + 8
+NEED_COLS, NEED_ROWS = W, VIEW_H + 8
 
 
 def terminal_problem():
@@ -2098,6 +2182,10 @@ def play(game, term):
             continue
         if key == 'x':
             look_mode(game, term)
+            continue
+        if key == 'm':
+            term.render_overview(game)
+            term.wait_key()
             continue
         if key == 'e':
             escape_prompt(game, term)
@@ -2178,7 +2266,7 @@ def look_mode(game, term):
         if k in MOVES:
             dx, dy = MOVES[k]
             x = min(W - 1, max(0, x + dx))
-            y = min(H - 1, max(0, y + dy))
+            y = min(H - 1, max(0, y + dy))   # the view follows the cursor
         elif k in ('x', '\n', '\r', 'q', 'esc'):
             return
 
