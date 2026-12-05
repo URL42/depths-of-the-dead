@@ -110,6 +110,15 @@ def overview_lines(g):
     return lines
 
 
+def aim_tiles(g):
+    """Tiles an archer you can see is aiming along (drawn highlighted)."""
+    out = set()
+    for m in g.monsters:
+        if m.get('aim') and g.can_see_monster(m):
+            out.update(m['aim'])
+    return out & g.visible
+
+
 def tile_glyph(g, x, y):
     """(char, colour) to draw at (x, y). Pure, so the fog rules are tested.
 
@@ -222,7 +231,7 @@ def help_pages(g):
         if base.get('splits'):
             notes.append('splits')
         if base.get('ranged'):
-            notes.append('shoots up to %d tiles' % base['ranged'])
+            notes.append('aims, then fires')
         if base.get('hidden'):
             notes.append('unseen until adjacent')
         if base.get('drain'):
@@ -351,6 +360,7 @@ class Terminal:
         look cursor there and describe the tile instead of the messages."""
         out = ['\x1b[H']
         top = camera_top(look[1] if look is not None else g.py)
+        aimed = aim_tiles(g)
         for y in range(top, top + VIEW_H):
             row = []
             for x in range(W):
@@ -358,6 +368,8 @@ class Terminal:
                 if (x, y) == look or (
                         (x, y) in g.visible and (x, y) in g.flash):  # reverse
                     row.append('%s\x1b[7m%s\x1b[27m' % (fg(col), ch))
+                elif (x, y) in aimed:            # an archer's line of fire
+                    row.append('%s\x1b[48;5;52m%s\x1b[49m' % (fg(col), ch))
                 else:
                     row.append('%s%s' % (fg(col), ch))
             out.append(''.join(row) + '\x1b[0m\n')

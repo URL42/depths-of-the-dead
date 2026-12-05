@@ -412,7 +412,8 @@ class Game:
                 'splits': base.get('splits', False),
                 'ranged': base.get('ranged', 0),
                 'hidden': base.get('hidden', False),
-                'revealed_until': -1}   # hidden monsters show up to this turn
+                'revealed_until': -1,
+                'aim': None}         # archers: the line they'll fire along   # hidden monsters show up to this turn
 
     # ---- queries ---------------------------------------------------------
 
@@ -868,10 +869,8 @@ class Game:
                     return
             # cornered: fall through and behave normally
 
-        if m['ranged'] and self._sees_player(m, m['ranged']):
-            if max(abs(self.px - m['x']), abs(self.py - m['y'])) > 1:
-                self._hurt_player(m, 'shoots')
-                return   # shooting is its whole turn; adjacent, it melees
+        if m['ranged'] and self._archer_turn(m):
+            return
 
         if m['slow']:
             m['tick'] = not m['tick']
@@ -886,6 +885,46 @@ class Game:
         # The bonus step can close distance but never attacks.
         if moved and m['fast'] and self.rng.random() < m['fast']:
             self._chase_step(m, allow_attack=False)
+
+    def _archer_turn(self, m):
+        """Aim one turn, fire along that fixed line the next. Returns True if
+        that used the monster's turn. Adjacent archers melee instead."""
+        adjacent = max(abs(self.px - m['x']), abs(self.py - m['y'])) <= 1
+        aim, m['aim'] = m['aim'], None
+        if aim is not None and not adjacent:
+            if (self.px, self.py) in aim and \
+                    self._los(self.px, self.py, m['x'], m['y']):
+                self._hurt_player(m, 'shoots')
+            else:
+                self.say("An arrow whistles past.")
+            return True
+        if not adjacent and self._sees_player(m, m['ranged']):
+            m['aim'] = self.line(m['x'], m['y'], self.px, self.py)
+            if self.can_see_monster(m):
+                self.say("The %s takes aim at you!" % m['kind'], 'warn')
+            else:
+                self.say("You hear a bowstring creak.", 'warn')
+            return True
+        return False
+
+    def line(self, x0, y0, x1, y1):
+        """Tiles on the straight line from (x0, y0) to (x1, y1), not
+        including the start. Same stepping as _los."""
+        dx, dy = abs(x1 - x0), abs(y1 - y0)
+        sx, sy = sign(x1 - x0), sign(y1 - y0)
+        err = dx - dy
+        x, y = x0, y0
+        out = []
+        while (x, y) != (x1, y1):
+            e2 = 2 * err
+            if e2 > -dy:
+                err -= dy
+                x += sx
+            if e2 < dx:
+                err += dx
+                y += sy
+            out.append((x, y))
+        return out
 
     def _sees_player(self, m, radius):
         """Within radius and in line of sight. The line is traced from the

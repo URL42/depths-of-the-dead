@@ -123,3 +123,17 @@ def test_door_glyphs():
     g.compute_fov()
     assert tile_glyph(g, 4, 10)[0] == '+' and tile_glyph(g, 3, 10)[0] == "'"
     assert tile_glyph(g, 2, 9) == ('+', COL_LOCKED)
+
+
+def test_aim_tiles_shown():
+    from depths.screens import aim_tiles
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    a = g._make_monster('archer', 6, 10)
+    a['awake'] = True
+    g.monsters.append(a)
+    g.compute_fov()
+    assert aim_tiles(g) == set()
+    g.monsters_turn()
+    assert aim_tiles(g) == {(5, 10), (4, 10), (3, 10), (2, 10)}

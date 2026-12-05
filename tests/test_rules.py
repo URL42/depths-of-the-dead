@@ -244,12 +244,39 @@ def test_archer_shoots_with_line_of_sight():
     g.monsters.append(a)
     hp0 = g.hp
     g.monsters_turn()
+    assert g.hp == hp0 and a['aim'], 'archer should aim before shooting'
+    g.monsters_turn()                     # you stayed on the line
     assert g.hp == hp0 - a['dmg'] and a['x'] == 6, 'archer did not shoot'
     assert g.killer == 'archer'
-    g.tiles[10][4] = '#'                 # block the line
+    g.monsters_turn()                     # aims again
+    g.tiles[10][4] = '#'                  # a wall appears in the way
     g.hp = hp0
     g.monsters_turn()
     assert g.hp == hp0, 'archer shot through a wall'
+
+
+def test_archer_shot_can_be_dodged():
+    from depths.rules import CLOSED
+    g = _blank_game()
+    for y in (9, 10, 11):
+        _carve_row(g, y, 1, 20)
+    g.px, g.py = 2, 10
+    a = g._make_monster('archer', 6, 10)
+    a['awake'] = True
+    g.monsters.append(a)
+    g.monsters_turn()                     # aims along row 10
+    assert (2, 10) in a['aim'] and (2, 9) not in a['aim']
+    g.py = 9                              # step off the line
+    hp0 = g.hp
+    g.monsters_turn()
+    assert g.hp == hp0 and g.msgs[-1][0] == 'An arrow whistles past.'
+    assert a['aim'] is None, 'fired arrow should clear the aim'
+    # a door closed in between also stops the shot
+    g.py = 10
+    g.monsters_turn()                     # aims again
+    g.tiles[10][4] = CLOSED
+    g.monsters_turn()
+    assert g.hp == hp0, 'arrow went through a closed door'
 
 
 def test_shade_hidden_until_adjacent():

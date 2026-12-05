@@ -71,7 +71,7 @@ drawn dim. You regain 1 HP every 5 turns.
 | `o` | orc | tough but slow: you can outrun it |
 | `s` | slime | splits in two when hit |
 | `W` | wraith | hits hard, sometimes moves twice |
-| `a` | archer | shoots from up to 5 tiles away |
+| `a` | archer | takes aim first (the line lights up red), fires next turn: step off the line to dodge |
 | `S` | shade | invisible until it's next to you |
 | `V` | vampire | depth 9+; each bite heals it by half the damage |
 | `L` | lich | every 8 depths; binds the Amulet until it's destroyed |
