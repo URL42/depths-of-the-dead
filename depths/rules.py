@@ -24,6 +24,7 @@ SPLIT_MIN_HP = 4       # slimes left with less than this don't split
 START_DAGGERS = 2
 MAX_DAGGERS = 5
 THROW_RANGE = 6
+DETECT_TURNS = 20      # a map scroll shows monsters this many turns
 ROOM_DOOR_CHANCE = 0.5 # chance a sealable room gets doors on every entrance
 LOCKED_ROOM_CHANCE = 0.35  # chance a doored side room is locked (key needed)
 MAX_LOCKED_ROOMS = 2
@@ -206,6 +207,9 @@ class Game:
         self.items = []
         self.visible = set()
         self.seen = set()
+        self.mapped = set()
+        self.known_items = set()
+        self.detect_until = -1
         self.rooms = []
         self.links = []      # (room index, room index) pairs joined by tunnels
         self.potions = c['potions']
@@ -236,6 +240,9 @@ class Game:
         self.tiles = [['#'] * W for _ in range(H)]
         self.visible = set()
         self.seen = set()
+        self.mapped = set()      # walls/doors/stairs shown by a map scroll
+        self.known_items = set() # where a map scroll showed loot
+        self.detect_until = -1   # a map scroll shows monsters until then
         self.monsters = []
         self.items = []
 
@@ -687,8 +694,9 @@ class Game:
             self.say("A vital charm. +2 max HP.", 'good')
             self.log_event('pickup', kind='charm')
         elif it['kind'] == 'scroll':
-            self._reveal_layout()
-            self.say("The scroll reveals this level's layout.", 'good')
+            self._reveal_layout(detect=True)
+            self.say("The scroll maps this level: walls, loot and, for a "
+                     "while, every monster.", 'good')
         elif it['kind'] == 'amulet':
             self.amulets += 1
             self.log_event('amulet', count=self.amulets)
@@ -709,15 +717,26 @@ class Game:
         self.escaped = True
         return True
 
-    def _reveal_layout(self):
-        """Mark every open tile, and every wall touching one, as seen."""
+    def _reveal_layout(self, detect=False):
+        """Map the level: every wall touching open ground, every door and the
+        stairs go into `mapped`. Floor is NOT marked, so the dots still show
+        only where you've been. With detect (a map scroll) it also shows the
+        loot, and the monsters for DETECT_TURNS turns since they move."""
         for y in range(H):
             for x in range(W):
-                if self.tiles[y][x] != '#':
-                    for dy in (-1, 0, 1):
-                        for dx in (-1, 0, 1):
-                            if 0 <= x + dx < W and 0 <= y + dy < H:
-                                self.seen.add((x + dx, y + dy))
+                if self.tiles[y][x] == '#':
+                    continue
+                if self.tiles[y][x] != '.':           # doors and stairs
+                    self.mapped.add((x, y))
+                for dy in (-1, 0, 1):
+                    for dx in (-1, 0, 1):
+                        nx, ny = x + dx, y + dy
+                        if 0 <= nx < W and 0 <= ny < H and \
+                                self.tiles[ny][nx] == '#':
+                            self.mapped.add((nx, ny))
+        if detect:
+            self.known_items = {(it['x'], it['y']) for it in self.items}
+            self.detect_until = self.turns + DETECT_TURNS
 
     def drink(self):
         """Drink a potion from the pack. Returns True if it used a turn."""
@@ -788,7 +807,7 @@ class Game:
                     'whetstone': "A whetstone: +1 Dmg, permanent.",
                     'charm': "A charm: +2 max HP, permanent.",
                     'dagger': "A dagger: t throws it.",
-                    'scroll': "A map scroll: reveals this level.",
+                    'scroll': "A map scroll: maps the walls, loot and monsters.",
                     'key': "A key: opens a locked door on this level.",
                     'amulet': "The Amulet! Take it, then e escapes or go deeper.",
                 }[it['kind']][:-1] + on + '.'
@@ -1203,7 +1222,7 @@ class Game:
         self.compute_fov()
 
 
-SAVE_VERSION = 2   # 2: locked rooms (lock_doors/locked_areas); 1 won't load
+SAVE_VERSION = 3   # 3: map-scroll memory; 2: locked rooms. Older won't load
 
 
 def _encode(v):

@@ -276,3 +276,39 @@ def test_light_fades_with_distance():
     g.px = 20                                 # walk away: it's remembered
     g.compute_fov()
     assert tile_glyph(g, 3, 9)[1] == COL_WALL_MEM
+
+
+def test_map_scroll_drawing():
+    from depths.rules import DETECT_TURNS, Game
+    from depths.screens import COL_MON_ASLEEP, COL_WALL_MEM, overview_lines
+    g = Game(5)
+    far = next(m for m in g.monsters
+               if (m['x'], m['y']) not in g.visible and not m['hidden'])
+    floor = next((x, y) for y in range(len(g.tiles))
+                 for x in range(len(g.tiles[0]))
+                 if g.tiles[y][x] == '.' and (x, y) not in g.seen
+                 and g.item_at(x, y) is None and g.monster_at(x, y) is None)
+    loot = next(it for it in g.items if (it['x'], it['y']) not in g.visible)
+    wall = next((x, y) for y in range(len(g.tiles))
+                for x in range(len(g.tiles[0]))
+                if g.tiles[y][x] == '#' and (x, y) not in g.seen
+                and any(g.tiles[y + dy][x + dx] == '.'
+                        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                        if 0 <= y + dy < len(g.tiles)
+                        and 0 <= x + dx < len(g.tiles[0])))
+    assert tile_glyph(g, *wall)[0] == ' ' and tile_glyph(g, *floor)[0] == ' '
+    g._reveal_layout(detect=True)
+    assert tile_glyph(g, *wall) == ('#', COL_WALL_MEM), 'walls not mapped'
+    assert tile_glyph(g, *floor)[0] == ' ', 'floor dots should mean visited'
+    assert tile_glyph(g, loot['x'], loot['y'])[0] != ' ', 'loot not shown'
+    assert tile_glyph(g, far['x'], far['y']) == (far['glyph'], COL_MON_ASLEEP)
+    assert any(far['glyph'] in row for row in overview_lines(g))
+    g.turns += DETECT_TURNS + 1          # detection wears off
+    assert tile_glyph(g, far['x'], far['y'])[0] != far['glyph']
+
+
+def test_lit_walls_stand_out():
+    from depths.screens import COL_WALL_MEM, WALL_RAMP
+    # the light should clearly lift walls (256-colour greys: 232 black .. 255)
+    assert all(c - COL_WALL_MEM >= 6 for c in WALL_RAMP), 'lit walls too dim'
+    assert WALL_RAMP == sorted(WALL_RAMP, reverse=True)

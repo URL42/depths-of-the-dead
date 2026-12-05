@@ -479,18 +479,23 @@ def test_difficulty_slow_regen_settings():
 
 
 def test_map_scroll():
+    from depths.rules import DETECT_TURNS
     g = Game(5)
-    g.monsters = []
-    g.items = [{'kind': 'scroll', 'x': g.px, 'y': g.py}]
+    g.items = [{'kind': 'scroll', 'x': g.px, 'y': g.py},
+               {'kind': 'charm', 'x': 1, 'y': 1}]
+    seen_before = set(g.seen)
     sx, sy = g.stairs
     g.check_pickup()
-    assert (sx, sy) in g.seen, 'scroll did not reveal the stairs'
-    deep_rock = [(x, y) for y in range(1, H - 1) for x in range(1, W - 1)
+    assert (sx, sy) in g.mapped, 'scroll did not map the stairs'
+    assert g.seen == seen_before, 'scroll marked floor as visited'
+    assert (1, 1) in g.known_items, 'scroll did not show the loot'
+    assert g.detect_until == g.turns + DETECT_TURNS
+    deep_rock = [(x, y) for y in range(1, len(g.tiles) - 1)
+                 for x in range(1, len(g.tiles[0]) - 1)
                  if all(g.tiles[y + dy][x + dx] == '#'
                         for dy in (-1, 0, 1) for dx in (-1, 0, 1))]
-    assert deep_rock and not any(t in g.seen for t in deep_rock), \
-        'scroll revealed solid rock'
-
+    assert deep_rock and not any(t in g.mapped for t in deep_rock), \
+        'scroll mapped solid rock'
 
 def test_fog_toggle_no_free_reveal():
     g = Game(3)
@@ -965,8 +970,12 @@ def test_scout_sight_and_first_level():
     g = Game(2, cls='scout')
     plain = Game(2)
     assert len(g.visible) > len(plain.visible), 'scout should see farther'
-    assert g.stairs in g.seen, 'scout should know depth 1'
-    assert plain.stairs not in plain.seen
+    assert g.stairs in g.mapped, 'scout should know depth 1'
+    assert plain.stairs not in plain.mapped
+    floor = [(x, y) for y in range(len(g.tiles)) for x in range(len(g.tiles[0]))
+             if g.tiles[y][x] == '.']
+    assert len([q for q in floor if q in g.seen]) < len(floor) // 4, \
+        "knowing the layout shouldn't mark floor as visited"
 
 
 def test_warrior_bash():

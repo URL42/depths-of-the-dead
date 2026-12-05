@@ -52,11 +52,11 @@ COL_FLOOR_VIS = 241   # (kept for reference; lit tiles use the ramps below)
 # Your light fades with distance: lit walls and floor step down these ramps
 # from right next to you (first) to the edge of your sight (last), then to
 # the *_MEM colours once you've walked away.
-WALL_RAMP = [243, 241, 239, 238]   # walls stay dark; light lifts them a bit
-FLOOR_RAMP = [245, 243, 241, 239]  # floor a touch brighter than walls
-COL_FLOOR_MEM = 236
+WALL_RAMP = [248, 246, 244, 242]   # dark walls light up grey as you approach
+FLOOR_RAMP = [246, 245, 244, 243]  # floor dots, like the original's 243
+COL_FLOOR_MEM = 237
 COL_WALL_VIS = 103
-COL_WALL_MEM = 235
+COL_WALL_MEM = 236
 COL_STAIR_VIS = 226
 COL_STAIR_MEM = 100
 COL_DOOR_VIS = 137
@@ -123,10 +123,10 @@ def overview_lines(g):
                 if y >= H:
                     continue
                 ch = tile_glyph(g, x, y)[0]
-                ch = ch if ch in rank else '.'   # items/monsters: show floor
+                # anything else (loot, monsters) outranks floor and walls
                 if (x, y) == (g.px, g.py):
                     ch = '@'
-                if rank[ch] > rank[best]:
+                if rank.get(ch, 3) > rank.get(best, 3):
                     best = ch
             row.append(best)
         lines.append(''.join(row))
@@ -150,20 +150,50 @@ def light_level(g, x, y):
     return min(3, int(4 * d / (radius + 1)))
 
 
+def _remembered(t):
+    """How a known-but-unlit tile looks."""
+    if t == '#':
+        return '#', COL_WALL_MEM
+    if t == '>':
+        return '>', COL_STAIR_MEM
+    if t in (CLOSED, LOCKED):
+        return '+', COL_DOOR_MEM
+    if t == OPEN:
+        return "'", COL_DOOR_MEM
+    return '.', COL_FLOOR_MEM
+
+
+def _scroll_overlay(g, x, y, ch, col):
+    """Out of your light: loot a map scroll found, and monsters while its
+    detection lasts (shades stay hidden)."""
+    if g.turns <= g.detect_until:
+        m = g.monster_at(x, y)
+        if m is not None and not m['hidden']:
+            return m['glyph'], COL_MON_ASLEEP
+    if (x, y) in g.known_items and g.tiles[y][x] != '>':
+        it = g.item_at(x, y)
+        if it is not None:
+            return ITEM_TYPES[it['kind']], COL_ITEM[it['kind']]
+    return ch, col
+
+
 def tile_glyph(g, x, y):
     """(char, colour) to draw at (x, y). Pure, so the fog rules are tested.
 
     Never-seen tiles are blank, walls included (fog of war). With fog off,
-    every wall is drawn, so you see the layout, but floor, items and
-    monsters still need your light. Seen-but-not-visible tiles are drawn
-    dim from memory, without monsters or items.
+    or after a map scroll, walls are drawn dark so you see the layout, but
+    floor dots appear only where you've been. Seen-but-not-visible tiles are
+    drawn dim from memory, without monsters; a map scroll also shows the loot
+    it found, and every monster for a while.
     """
     vis = (x, y) in g.visible
     mem = (x, y) in g.seen
     if not (vis or mem):
-        if not g.settings['fog'] and g.tiles[y][x] == '#':
-            return '#', COL_WALL_MEM
-        return ' ', 250
+        ch, col = ' ', 250
+        if (x, y) in g.mapped or (not g.settings['fog']
+                                  and g.tiles[y][x] == '#'):
+            ch, col = _remembered(g.tiles[y][x])
+        return _scroll_overlay(g, x, y, ch, col)
     t = g.tiles[y][x]
     if t == '#':
         ch = '#'
@@ -179,6 +209,8 @@ def tile_glyph(g, x, y):
     else:
         ch = '.'
         col = FLOOR_RAMP[light_level(g, x, y)] if vis else COL_FLOOR_MEM
+    if not vis:
+        return _scroll_overlay(g, x, y, ch, col)
     if vis:
         it = g.item_at(x, y)
         if it is not None and t != '>':   # stairs stay visible under items
@@ -226,7 +258,7 @@ def help_pages(g):
         '        )  dagger     t + direction throws it %d tiles for'
         % THROW_RANGE,
         '                      your Dmg; walk over it to pick it up',
-        '        ?  map scroll reveals the layout of this level',
+        '        ?  map scroll: walls and loot, monsters for 20 turns',
         "        -  key        opens one locked area (gold +) this level",
         '        "  amulet     every %d depths; take it, then e escapes'
         % BOSS_EVERY,
