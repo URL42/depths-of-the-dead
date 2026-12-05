@@ -332,11 +332,14 @@ def run_games(term, args, settings, cls, game=None, seeded=False):
             seeded = args.seed is not None
             seed = args.seed if seeded else random.randrange(1, 10 ** 6)
             game = Game(seed, settings, cls)
-        settings = game.settings       # options changed in-game carry over
         sys.stdout.write('\x1b[?25l\x1b[2J')
         sys.stdout.flush()
         outcome = play(game, term, seeded)
-        if outcome == 'saved' or not game_over(game, term, outcome, seeded):
+        stop = outcome == 'saved' or not game_over(game, term, outcome, seeded)
+        # In-game option changes were saved to the settings file; a loaded
+        # save's own settings stay with that save.
+        settings = load_settings()
+        if stop:
             return settings
         game = None
 
@@ -372,8 +375,12 @@ def main():
             if k in ('q', 'esc'):
                 return
             if k == 'h':
+                try:
+                    table = load_scores()
+                except OSError:
+                    table = []
                 term.render_help(['HIGH SCORES', '']
-                                 + scores_lines(load_scores())
+                                 + scores_lines(table)
                                  + ['', '* seeded  + custom settings',
                                     '', 'Any key returns.'])
                 term.wait_key()

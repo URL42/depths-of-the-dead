@@ -1,7 +1,7 @@
 """App flows driven by a fake terminal that replays scripted keys."""
 from __future__ import annotations
 
-from depths.app import continue_menu, save_menu
+from depths.app import choose_class, continue_menu, play, save_menu
 from depths.rules import Game
 from depths.storage import slot_summaries
 
@@ -24,6 +24,9 @@ class FakeTerm:
     def render(self, game, look=None):
         pass
 
+    def get_key(self):
+        return self.keys.pop(0) if self.keys else 'q'
+
 
 def test_save_then_continue_consumes_the_slot():
     g = Game(9, cls='scout')
@@ -45,3 +48,19 @@ def test_unreadable_slot_never_crashes_continue():
     assert continue_menu(FakeTerm(['1', 'esc'])) is None
     assert os.path.exists(os.path.join(saves_dir(), 'slot1.json')), \
         'a save that failed to load must not be deleted'
+
+
+def test_quit_prompt_keys():
+    g = Game(1, cls='warrior')
+    assert play(g, FakeTerm(['q', 'x', 'q', 'q'])) == 'quit'
+    assert any('Back into the dark' in text for text, _ in g.msgs)
+    g = Game(1, cls='warrior')
+    assert play(g, FakeTerm(['q', 's', '3'])) == 'saved'
+    assert slot_summaries()[2]['name'] == 'Warrior'
+
+
+def test_class_select_keys():
+    assert choose_class(FakeTerm(['esc'])) is None
+    assert choose_class(FakeTerm(['j', 'j', '\r'])) == 'scout'
+    assert choose_class(FakeTerm(['k', '\r'])) == 'scout'
+    assert choose_class(FakeTerm(['2', ' '])) == 'rogue'

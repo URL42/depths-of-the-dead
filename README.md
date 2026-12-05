@@ -36,7 +36,7 @@ start, and each has one ability on the `a` key with a cooldown.
 | Class | HP | Dmg | Start | Perk | Ability |
 | --- | --- | --- | --- | --- | --- |
 | Warrior | 30 | 5 | 1 dagger, 1 potion | none | **Shield Bash** (`a` + direction, every 8 turns): knock a foe 2 tiles back and stun it for a turn; +2 damage if it hits a wall |
-| Rogue | 20 | 4 | 5 daggers | quiet (noticed 2 tiles later); double damage to sleeping monsters | **Vanish** (every 25 turns): nothing can see you for 3 turns |
+| Rogue | 20 | 4 | 5 daggers | quiet (noticed 2 tiles later); double damage to sleeping monsters | **Vanish** (every 20 turns): monsters lose interest and go back to sleep, and nothing can see you for 3 turns |
 | Scout | 22 | 4 | 2 daggers | sees 10 tiles instead of 8; knows depth 1's layout | **Flare** (every 15 turns): light radius 14 for a turn, shades included |
 
 ## Controls

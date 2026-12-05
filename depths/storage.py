@@ -8,7 +8,7 @@ import json
 import os
 import time
 
-from .rules import DEFAULT_SETTINGS, valid_setting
+from .rules import DEFAULT_SETTINGS, SAVE_VERSION, valid_setting
 
 # ----------------------------------------------------------------------------
 # High scores (file I/O lives here, never in Game)
@@ -169,8 +169,12 @@ def write_slot(n, data, summary, path_dir=None):
         with open(path + '.tmp', 'w', encoding='utf-8') as f:
             json.dump({'summary': summary, 'save': data}, f)
         os.replace(path + '.tmp', path)
-    except OSError as e:
-        return str(e)
+    except (OSError, TypeError, ValueError, AssertionError) as e:
+        try:
+            os.remove(path + '.tmp')
+        except OSError:
+            pass
+        return str(e) or type(e).__name__
     return None
 
 
@@ -180,8 +184,11 @@ def slot_summaries(path_dir=None):
     for n in range(1, SAVE_SLOTS + 1):
         try:
             with open(slot_path(n, path_dir), encoding='utf-8') as f:
-                summary = json.load(f)['summary']
-            if not isinstance(summary, dict):
+                data = json.load(f)
+            summary = data['summary']
+            # an old/other-version save is listed as unreadable up front
+            if not isinstance(summary, dict) or \
+                    data['save']['state']['version'] != SAVE_VERSION:
                 raise ValueError
             out.append(summary)
         except FileNotFoundError:
@@ -199,7 +206,11 @@ def read_slot(n, path_dir=None):
 
 
 def delete_slot(n, path_dir=None):
+    """Remove a slot. Returns an error message or None (never raises)."""
     try:
         os.remove(slot_path(n, path_dir))
     except FileNotFoundError:
         pass
+    except OSError as e:
+        return str(e)
+    return None

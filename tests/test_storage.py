@@ -100,13 +100,20 @@ def test_save_slots():
         write_slot,
     )
     assert slot_summaries() == [None, None, None]
-    assert write_slot(2, {'x': 1}, {'name': 'Rogue', 'depth': 3}) is None
+    from depths.rules import Game, game_to_dict
+    data = {'state': game_to_dict(Game(1)), 'seeded': False}
+    assert write_slot(2, data, {'name': 'Rogue', 'depth': 3}) is None
     assert slot_summaries() == [None, {'name': 'Rogue', 'depth': 3}, None]
-    assert read_slot(2) == {'x': 1}
+    assert read_slot(2)['seeded'] is False
+    old = dict(data, state=dict(data['state'], version=0))
+    write_slot(1, old, {'name': 'Old'})
+    assert slot_summaries()[0] == 'unreadable', 'old save listed as fine'
+    assert write_slot(1, {'bad': {1, 2}}, {'name': 'x'}) is not None
+    assert not os.path.exists(os.path.join(saves_dir(), 'slot1.json.tmp'))
     with open(os.path.join(saves_dir(), 'slot3.json'), 'w') as f:
         f.write('{broken')
     assert slot_summaries()[2] == 'unreadable'
-    delete_slot(2)
-    delete_slot(1)                       # deleting an empty slot is fine
+    assert delete_slot(2) is None and delete_slot(2) is None  # twice is fine
+    delete_slot(1)
     assert slot_summaries()[:2] == [None, None]
     assert saves_dir().startswith(os.environ['HOME'])

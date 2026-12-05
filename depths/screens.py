@@ -364,7 +364,7 @@ TITLE_MENU = [('n', 'New game'), ('c', 'Continue a saved game'),
 
 ABILITY_HELP = {
     'bash': 'Shield Bash (a + direction): knock a foe 2 tiles back',
-    'vanish': 'Vanish (a): no monster can see you for 3 turns',
+    'vanish': 'Vanish (a): monsters forget you; unseen for 3 turns',
     'flare': 'Flare (a): light radius 14 for a turn, shows shades',
 }
 
@@ -438,7 +438,7 @@ def slot_lines(summaries, heading):
         elif sm == 'unreadable':
             text = 'unreadable (damaged, or from another version)'
         else:
-            text = '%s, depth %d, level %d, score %d, %s' % (
+            text = '%s, depth %s, level %s, score %s, %s' % (
                 sm.get('name', '?'), sm.get('depth', 0), sm.get('level', 0),
                 sm.get('score', 0), sm.get('date', ''))
         lines.append('  %d  %s' % (n, text[:W - 8]))
@@ -452,7 +452,7 @@ def scores_lines(table, rank=None):
     lines = [fmt % ('#', 'Score', 'Depth', 'Lvl', 'C', 'Cause', 'Date')]
     for i, e in enumerate(table):
         line = fmt % (i + 1, e['score'], e['depth'], e['level'],
-                      (e.get('cls') or '-')[:1].upper(),
+                      str(e.get('cls') or '-')[:1].upper(),
                       str(e.get('cause', ''))[:18], e.get('date', ''))
         marks = ('*' if e.get('seeded') else '') + \
             ('+' if e.get('custom') else '')
@@ -479,8 +479,9 @@ def status_lines(g):
            '' if not g.ability else '   a ' + (
                '%sready\x1b[0m' % fg(COL_MSG['good']) if not g.ability_wait()
                else str(g.ability_wait()))),
-        ' Level %d   XP %d/%d   Pack %s!%d %s)%d%s\x1b[0m   Score %d   ? help'
-        % (g.level, g.xp, g.xp_next, fg(COL_ITEM['potion']), g.potions,
+        ' %sLevel %d   XP %d/%d   Pack %s!%d %s)%d%s\x1b[0m   Score %d   ? help'
+        % ((CLASSES[g.cls]['name'][0] + '  ') if g.cls else '',
+           g.level, g.xp, g.xp_next, fg(COL_ITEM['potion']), g.potions,
            fg(COL_ITEM['dagger']), g.daggers,
            (' %s-%d' % (fg(COL_ITEM['key']), g.keys) if g.keys else '')
            + (' %s"%d' % (fg(COL_ITEM['amulet']), g.amulets)

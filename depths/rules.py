@@ -43,7 +43,7 @@ CLASSES = {
     'warrior': dict(BASELINE, name='Warrior', hp=30, dmg=5, daggers=1,
                     potions=1, ability='bash', cooldown=8),
     'rogue': dict(BASELINE, name='Rogue', hp=20, dmg=4, daggers=5,
-                  quiet=2, backstab=True, ability='vanish', cooldown=25),
+                  quiet=2, backstab=True, ability='vanish', cooldown=20),
     'scout': dict(BASELINE, name='Scout', hp=22, dmg=4, daggers=2,
                   fov=10, ability='flare', cooldown=15),
 }
@@ -827,10 +827,14 @@ class Game:
         return True
 
     def _vanish(self, dx, dy):
+        """Unseen for VANISH_TURNS, and every monster loses interest: awake
+        ones go back to sleep, so they must spot you again to chase."""
         self.hidden_until = self.turns + 1 + VANISH_TURNS
         for m in self.monsters:
-            m['tx'], m['ty'] = m['x'], m['y']   # lost you where they stand
+            m['tx'], m['ty'] = m['x'], m['y']
             m['aim'] = None
+            m['awake'] = False
+            m['lost'] = 0
         self.say("You melt into the shadows.", 'good')
         return True
 
@@ -1033,9 +1037,10 @@ class Game:
         return out
 
     def _sees_player(self, m, radius):
-        """Within radius and in line of sight. The line is traced from the
-        player, like FOV, so if you can see it, it can see you. Nothing sees
-        you while Vanish lasts."""
+        """Within radius and in line of sight, traced from the player like
+        FOV. (A Scout's sight is longer than a monster's tracking range, so
+        it can see things that can't see it yet.) Nothing sees you while
+        Vanish lasts."""
         if self.turns < self.hidden_until:
             return False
         dx, dy = self.px - m['x'], self.py - m['y']
@@ -1138,8 +1143,9 @@ def game_from_dict(data):
     if not isinstance(data, dict) or data.get('version') != SAVE_VERSION:
         raise ValueError('incompatible save')
     state = _decode(data['game'])
-    if not isinstance(state, dict) or 'tiles' not in state:
-        raise ValueError('not a saved game')
+    if not isinstance(state, dict) or \
+            not set(Game(1).__dict__) <= set(state):
+        raise ValueError('not a saved game (fields missing)')
     g = Game.__new__(Game)
     rng_state = state.pop('rng')
     g.__dict__.update(state)

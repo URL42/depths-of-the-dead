@@ -998,14 +998,53 @@ def test_rogue_vanish():
     o = g._make_monster('orc', 9, 10)
     o['awake'], o['tx'], o['ty'], o['slow'] = True, 5, 10, False
     g.monsters.append(o)
-    assert g.use_ability() is True and g.ability_wait() == 25
-    for _ in range(3):
+    assert g.use_ability() is True and g.ability_wait() == 20
+    assert not o['awake'], 'vanish should make monsters lose interest'
+    for _ in range(4):
         g.end_turn()
-        assert (o['tx'], o['ty']) != (g.px, g.py), 'saw you while vanished'
-    for _ in range(3):
+        assert not o['awake'], 'noticed you while vanished'
+    g.end_turn()
+    assert o['awake'], 'vanish never wore off'
+
+
+def test_vanish_next_to_a_monster():
+    g = _class_game('rogue')
+    o = g._make_monster('orc', 6, 10)
+    o['awake'], o['tx'], o['ty'] = True, 5, 10
+    g.monsters.append(o)
+    hp0 = g.hp
+    g.use_ability()
+    for _ in range(4):
         g.end_turn()
-    assert (o['tx'], o['ty']) == (g.px, g.py) or not o['awake'], \
-        'vanish never wore off'
+    assert g.hp == hp0, 'hit while vanished'
+
+
+def test_bash_stops_at_monsters_and_through_open_doors():
+    from depths.rules import OPEN
+    g = _class_game('warrior')
+    a = g._make_monster('orc', 6, 10)
+    b = g._make_monster('orc', 8, 10)
+    a['hp'] = b['hp'] = 50
+    g.monsters += [a, b]
+    g.use_ability(1, 0)
+    assert (a['x'], b['x']) == (7, 8) and a['hp'] == 50, 'pushed into a monster'
+    g = _class_game('warrior')
+    g.tiles[10][7] = OPEN
+    m = g._make_monster('orc', 6, 10)
+    g.monsters.append(m)
+    g.use_ability(1, 0)
+    assert m['x'] == 8, 'open doors should not stop a bash'
+
+
+def test_stun_stops_a_fast_monster():
+    g = _class_game('warrior')
+    w = g._make_monster('wraith', 6, 10)
+    w['fast'], w['hp'] = 1.0, 50
+    g.monsters.append(w)
+    g.use_ability(1, 0)
+    x0, hp0 = w['x'], g.hp
+    g.monsters_turn()
+    assert w['x'] == x0 and g.hp == hp0, 'a stunned fast monster acted'
 
 
 def test_scout_flare():
@@ -1051,6 +1090,9 @@ def test_bad_saves_are_rejected():
 
     from depths.rules import game_from_dict, game_to_dict
     good = game_to_dict(Game(1))
-    for bad in (None, {}, dict(good, version=999), {'version': 1, 'game': 3}):
+    partial = dict(good, game={k: v for k, v in good['game'].items()
+                               if k != 'monsters'})
+    for bad in (None, {}, dict(good, version=999), {'version': 1, 'game': 3},
+                partial):
         with pytest.raises(ValueError):
             game_from_dict(bad)
