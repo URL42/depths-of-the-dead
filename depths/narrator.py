@@ -35,8 +35,9 @@ STALE = 15            # seconds a queued quip or level intro stays worth saying
 # limit. The visible text is trimmed to QUIP_CHARS / LONG_CHARS anyway.
 QUIP_TOKENS = 400
 LONG_TOKENS = 900
-QUIP_CHARS = 105      # fits, after the name, in the two 63-column message lines
-LONG_CHARS = 420      # eulogies and answers
+QUIP_CHARS = 95       # fits, after the name, in the two 63-column message lines
+LONG_CHARS = 420      # answers
+EULOGY_CHARS = 300    # leaves room for the recap's highlights
 DEFAULT_TIMEOUT = 8   # seconds; a cold model can take ~6 s to load
 
 
@@ -55,10 +56,14 @@ def load_config(path=None):
             and isinstance(cfg.get('model'), str)):
         return None
     timeout = cfg.get('timeout', DEFAULT_TIMEOUT)
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) \
+            or timeout <= 0:
+        timeout = DEFAULT_TIMEOUT
+    key_env = cfg.get('api_key_env')
+    if key_env is not None and not isinstance(key_env, str):
+        return None
     return {'base_url': cfg['base_url'].rstrip('/'), 'model': cfg['model'],
-            'api_key_env': cfg.get('api_key_env'),
-            'timeout': timeout if isinstance(timeout, (int, float)) and
-            timeout > 0 else DEFAULT_TIMEOUT}
+            'api_key_env': key_env, 'timeout': timeout}
 
 
 def load_prompts(path=None):
@@ -81,9 +86,9 @@ def load_prompts(path=None):
 def clean(text, limit):
     """Tidy a model reply: drop <think> blocks, markdown and wrapping quotes,
     squash whitespace, and cut to `limit` at a sentence end if possible."""
-    text = re.sub(r'<think>.*?</think>', '', text, flags=re.S)
+    text = text.split('</think>')[-1]       # some templates omit <think>
     text = re.sub(r'<think>.*', '', text, flags=re.S)       # unclosed
-    text = re.sub(r'[*_`#]', '', text)
+    text = re.sub(r'[*`]', '', text)                        # bold, code
     text = ' '.join(text.split()).strip().strip('"“”')
     if text and text[-1] not in '.!?':          # cut off by the token limit
         end = max(text.rfind('. '), text.rfind('! '), text.rfind('? '))
@@ -95,6 +100,7 @@ def clean(text, limit):
     end = max(cut.rfind('. '), cut.rfind('! '), cut.rfind('? '))
     if end > limit // 2:
         return cut[:end + 1]
+    cut = cut[:limit - 3]
     return cut[:cut.rfind(' ')].rstrip(',;:') + '...'
 
 
@@ -197,6 +203,8 @@ class Narrator:
     def __init__(self, config, prompts=None, transport=http_transport):
         self.config = config
         self.prompts = prompts or load_prompts()
+        check_prompts(self.prompts)          # fail now, not mid-game
+        self.generation = 0
         self.transport = transport
         self.results = queue.Queue()
         self.last_quip_turn = -QUIP_GAP
@@ -235,14 +243,25 @@ class Narrator:
             if self._worker is None:
                 self._worker = threading.Thread(target=self._work, daemon=True)
                 self._worker.start()
-        self._jobs.put((time.monotonic(), tag, messages, max_tokens, limit))
+        self._jobs.put((self.generation, time.monotonic(), tag, messages,
+                        max_tokens, limit))
+
+    def reset(self):
+        """Forget everything in flight: queued jobs are skipped, late
+        results dropped. Call at the start of a run, before a question and
+        at game over, so nothing from before shows up after."""
+        with self._lock:
+            self.generation += 1
+            self.last_quip_turn = -QUIP_GAP
+        self.poll()
 
     def _work(self):
         while True:
-            queued_at, tag, messages, max_tokens, limit = self._jobs.get()
+            gen, queued_at, tag, messages, max_tokens, limit = self._jobs.get()
             text = ''
             fresh = time.monotonic() - queued_at < STALE
-            if fresh or tag in ('eulogy', 'ask'):   # old quips aren't funny
+            current = gen == self.generation
+            if current and (fresh or tag in ('eulogy', 'ask')):
                 try:
                     timeout = self.long_timeout() \
                         if tag in ('eulogy', 'ask') else None
@@ -252,7 +271,7 @@ class Narrator:
                     text = ''
             with self._lock:
                 self.pending -= 1
-            if text and tag != 'warmup':
+            if text and tag != 'warmup' and gen == self.generation:
                 self.results.put((tag, text))
 
     def poll(self):
@@ -288,7 +307,7 @@ class Narrator:
 
     def eulogy(self, recap):
         self._start('eulogy', self._messages('eulogy', recap='\n'.join(recap)),
-                    LONG_TOKENS, LONG_CHARS)
+                    LONG_TOKENS, EULOGY_CHARS)
 
     def ask(self, question, g, rules):
         self._start('ask', self._messages('ask', facts=visible_facts(g),
@@ -297,6 +316,21 @@ class Narrator:
 
     def canned_eulogy(self, rng=random):
         return canned_eulogy(self.prompts, rng)
+
+
+REQUIRED = {'system': {}, 'quip': {'event': '', 'player': ''},
+            'level': {'depth': 1, 'feeling': ''}, 'eulogy': {'recap': ''},
+            'ask': {'facts': '', 'rules': '', 'question': ''}}
+
+
+def check_prompts(prompts):
+    """Raise ValueError if a section is missing or won't fill in, so a
+    hand-edited prompts file fails at startup instead of mid-game."""
+    for name, fields in REQUIRED.items():
+        try:
+            prompts[name].format(**fields)
+        except (KeyError, IndexError, ValueError, AttributeError) as e:
+            raise ValueError('prompts section %r: %r' % (name, e))
 
 
 def canned_eulogy(prompts=None, rng=random):

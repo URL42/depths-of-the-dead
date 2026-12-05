@@ -193,3 +193,55 @@ def test_no_config_means_no_narrator():
     assert make_narrator() is None
     assert not os.path.exists(os.path.join(os.environ['HOME'],
                                            '.depths_narrator.json'))
+
+
+def test_reset_drops_old_results_and_quip_timer():
+    import threading
+    gate = threading.Event()
+
+    def slow(url, headers, body, timeout):
+        gate.wait(2)
+        return {'choices': [{'message': {'content': 'Old news.'}}]}
+
+    n = Narrator(CFG, transport=slow)
+    g = _blank_game()
+    assert n.quip(500, 'something', g) is True
+    n.level_intro(g)                         # queued behind the quip
+    n.reset()                                # a new run starts
+    gate.set()
+    time.sleep(0.2)
+    assert n.poll() == [], 'results from before the reset leaked through'
+    for _ in range(100):
+        if not n.pending:
+            break
+        time.sleep(0.01)
+    assert n.quip(40, 'new game, early turn', g) is True, \
+        'quip timer carried over from the last game'
+
+
+def test_clean_more_reasoning_formats():
+    assert clean('I should be mean.</think>You smell like loot.', 99) == \
+        'You smell like loot.'
+    assert clean('Took Amulet #2 and the shade_lord.', 99) == \
+        'Took Amulet #2 and the shade_lord.'
+    out = clean('blah ' * 100, 50)
+    assert len(out) <= 50 and out.endswith('...')
+
+
+def test_bad_prompts_and_config_fail_at_startup(tmp_path):
+    import pytest
+
+    from depths.narrator import check_prompts
+    good = load_prompts()
+    check_prompts(good)
+    for broken in (dict(good, quip='{oops}'), {k: v for k, v in good.items()
+                                              if k != 'ask'}):
+        with pytest.raises(ValueError):
+            check_prompts(broken)
+        with pytest.raises(ValueError):
+            Narrator(CFG, prompts=broken, transport=Stub())
+    p = tmp_path / 'n.json'
+    p.write_text('{"base_url": "http://x/v1", "model": "q", "api_key_env": 5}')
+    assert load_config(str(p)) is None
+    p.write_text('{"base_url": "http://x/v1", "model": "q", "timeout": true}')
+    assert load_config(str(p))['timeout'] == 8

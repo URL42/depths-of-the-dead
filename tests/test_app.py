@@ -100,3 +100,94 @@ def test_narrator_lines_reach_the_message_area():
     time.sleep(0.1)
     deliver(g, n)
     assert g.msgs[-1] == (NAME + ': Delicious.', 'narrator')
+
+
+class Answers:
+    """Stub transport: replies 'answer to <question>' for asks."""
+    def __call__(self, url, headers, body, timeout):
+        user = body['messages'][-1]['content']
+        q = user.rsplit('Their question: ', 1)[-1].split('\n')[0] \
+            if 'Their question' in user else 'other'
+        import time
+        time.sleep(0.05)
+        return {'choices': [{'message': {'content': 'Answer to %s.' % q}}]}
+
+
+def _narrator(transport):
+    from depths.narrator import Narrator
+    return Narrator({'base_url': 'http://x/v1', 'model': 'm', 'timeout': 1},
+                    transport=transport)
+
+
+class LineTerm(FakeTerm):
+    def __init__(self, lines, keys=()):
+        super().__init__(keys)
+        self.lines = list(lines)
+
+    def read_line(self, header, limit=100):
+        return self.lines.pop(0)
+
+    def get_key(self):
+        return self.keys.pop(0) if self.keys else None
+
+
+def test_ask_flow_shows_the_answer_to_this_question():
+    from depths.app import ask_flow
+    n = _narrator(Answers())
+    g = Game(1, cls='rogue')
+    term = LineTerm(['first?'], keys=['esc'])     # give up on the first
+    ask_flow(g, term, n)
+    term = LineTerm(['second?'], keys=[])
+    term.keys = []
+    term.wait_key = lambda allowed=None: ' '
+    ask_flow(g, term, n)
+    answer = term.screens[-1]
+    assert any('Answer to second?' in line for line in answer), answer
+    assert not any('first' in line for line in answer if 'Answer' in line)
+
+
+def test_narrate_events_first_kills_and_catch_up():
+    from depths.app import narrate_events
+
+    class Count:
+        def __init__(self):
+            self.quips, self.intros = [], 0
+
+        def quip(self, turn, text, game, major=False):
+            self.quips.append(text)
+
+        def level_intro(self, game):
+            self.intros += 1
+
+    g = Game(1)
+    c = Count()
+    for kind in ('orc', 'orc', 'rat', 'wraith'):
+        g.log_event('kill', kind=kind)
+    g.log_event('depth')
+    killed = set()
+    start = narrate_events(g, c, 0, killed)
+    assert c.quips == ['the player killed their first orc',
+                       'the player killed their first wraith'] and c.intros == 1
+    for _ in range(3):                       # narrator off: only catch up
+        g.log_event('depth')
+    start = narrate_events(g, c, start, killed, speak=False)
+    assert c.intros == 1 and start == len(g.log), 'replayed old events'
+
+
+def test_get_eulogy_skip_and_off():
+    from depths.app import get_eulogy
+
+    def never(url, headers, body, timeout):
+        import time
+        time.sleep(2)
+        raise OSError('slow')
+
+    g = Game(1)
+    term = LineTerm([], keys=['x'])          # any key skips the wait
+    term.render_recap = lambda lines, footer: None
+    import time
+    t = time.monotonic()
+    text = get_eulogy(g, term, _narrator(never), ['Highlights'])
+    assert time.monotonic() - t < 1 and text, 'skip should fall back to canned'
+    g.settings['narrator'] = False
+    assert get_eulogy(g, term, None, ['x']) is None

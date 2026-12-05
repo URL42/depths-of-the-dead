@@ -98,13 +98,17 @@ def deliver(game, narrator):
             say_narrator(game, text)
 
 
-def narrate_events(game, narrator, start, killed):
+def narrate_events(game, narrator, start, killed, speak=True):
     """Ask for quips about log events from index `start` on. Returns the
-    new start. `killed` is the set of kinds killed so far (updated)."""
+    new start. `killed` is the set of kinds killed so far (updated). With
+    speak=False it only catches up, so switching the narrator back on
+    later doesn't replay old events."""
     for e in game.log[start:]:
         first = e['what'] == 'kill' and e['kind'] not in killed
         if e['what'] == 'kill':
             killed.add(e['kind'])
+        if not speak:
+            continue
         if e['what'] == 'depth':
             narrator.level_intro(game)
             continue
@@ -124,6 +128,7 @@ def ask_flow(game, term, narrator):
                                ''])
     if not question:
         return
+    narrator.reset()                     # an old answer can't turn up now
     narrator.ask(question, game, '\n'.join(sum(help_pages(game), [])))
     term.render_help([NAME, '', 'You asked: ' + question[:W - 14], '',
                       'MAUSOLEUM.EXE is thinking... (Esc gives up)'])
@@ -135,8 +140,12 @@ def ask_flow(game, term, narrator):
                 answer = text
             elif tag in ('quip', 'level'):
                 say_narrator(game, text)
-        if answer is None and term.get_key() == 'esc':
-            return
+        if answer is None:
+            k = term.get_key()
+            if k == 'esc':
+                return
+            if k is None:
+                time.sleep(0.03)         # Windows get_key doesn't wait
     answer = answer or "...static. MAUSOLEUM.EXE isn't answering right now."
     term.render_help([NAME, ''] + wrap('You asked: ' + question, W - 2)
                      + [''] + wrap(answer, W - 2) + ['', 'Any key returns.'])
@@ -148,6 +157,8 @@ def play(game, term, seeded=False, narrator=None):
     'saved'."""
     log_seen = len(game.log)
     killed = {e['kind'] for e in game.log if e['what'] == 'kill'}
+    if narrator is not None:
+        narrator.reset()                 # nothing from an earlier run
     if narrator_on(game, narrator):
         narrator.warm_up()
         narrator.level_intro(game)
@@ -215,8 +226,9 @@ def play(game, term, seeded=False, narrator=None):
             acted = game.wait()
         if acted:
             game.end_turn()
-        if narrator_on(game, narrator) and len(game.log) > log_seen:
-            log_seen = narrate_events(game, narrator, log_seen, killed)
+        if narrator is not None and len(game.log) > log_seen:
+            log_seen = narrate_events(game, narrator, log_seen, killed,
+                                      speak=narrator_on(game, narrator))
 
 
 def escape_prompt(game, term):
@@ -393,6 +405,7 @@ def get_eulogy(game, term, narrator, lines):
     if not game.settings.get('narrator', True):
         return None
     if narrator is not None:
+        narrator.reset()                 # drop leftover quips from the run
         narrator.eulogy(lines)
         term.render_recap(lines, [NAME + ' is composing your obituary...',
                                   'Any key skips.'])
@@ -403,6 +416,7 @@ def get_eulogy(game, term, narrator, lines):
                     return text
             if term.get_key() is not None:
                 break
+            time.sleep(0.03)
     return canned_eulogy() or None
 
 
@@ -467,7 +481,7 @@ def make_narrator():
         return None
     try:
         return Narrator(config)
-    except (OSError, KeyError):           # prompts file missing or broken
+    except (OSError, KeyError, ValueError):   # prompts file missing/broken
         return None
 
 
