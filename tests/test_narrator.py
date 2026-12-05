@@ -177,8 +177,13 @@ def test_event_text():
     assert event_text({'what': 'kill', 'kind': 'rat'}, first_kill=True) is None
     assert event_text({'what': 'kill', 'kind': 'orc'}) is None
     assert 'vampire' in event_text({'what': 'kill', 'kind': 'vampire'})
-    assert event_text({'what': 'level', 'level': 2}) is None
-    assert set(MAJOR) == {'vault', 'amulet'}
+    assert 'level 2' in event_text({'what': 'level', 'level': 2})
+    assert '12 damage' in event_text({'what': 'big_hit', 'kind': 'orc',
+                                      'dmg': 12})
+    assert 'whetstone' in event_text({'what': 'pickup', 'kind': 'whetstone'})
+    assert event_text({'what': 'unlock'})
+    assert event_text({'what': 'depth'}) is None
+    assert set(MAJOR) == {'vault', 'amulet', 'big_hit'}
 
 
 def test_recap_with_eulogy():
@@ -245,3 +250,73 @@ def test_bad_prompts_and_config_fail_at_startup(tmp_path):
     assert load_config(str(p)) is None
     p.write_text('{"base_url": "http://x/v1", "model": "q", "timeout": true}')
     assert load_config(str(p))['timeout'] == 8
+
+
+def test_name_is_dungeon_ai():
+    assert NAME == 'Dungeon AI'
+    assert 'Dungeon AI' in load_prompts()['system']
+
+
+def test_ambient_remark_after_a_quiet_stretch():
+    from depths.narrator import AMBIENT_GAP, situation_text
+    stub = Stub('Boring. Do something.')
+    n = Narrator(CFG, transport=stub)
+    g = _blank_game()
+    _carve_row(g, 10, 1, 30)
+    g.px, g.py = 2, 10
+    g.tiles[10][8] = '#'                       # hides the lich
+    lich = g._make_monster('lich', 12, 10)
+    lich['awake'] = True
+    g.monsters.append(lich)
+    g.compute_fov()
+    assert n.ambient(AMBIENT_GAP, g) is True                   # first one
+    wait_for(n, 'quip')
+    for _ in range(100):
+        if not n.pending:
+            break
+        time.sleep(0.01)
+    turn = n.last_quip_turn
+    assert n.ambient(turn + AMBIENT_GAP - 1, g) is False, 'too soon'
+    assert n.ambient(turn + AMBIENT_GAP, g) is True
+    wait_for(n, 'quip')
+    sent = json.dumps([c[2] for c in stub.calls])
+    assert 'lich' not in sent, 'ambient remark leaked a hidden monster'
+    assert 'nothing in sight' in situation_text(g)
+    orc = g._make_monster('orc', 4, 10)
+    orc['awake'] = True
+    g.monsters.append(orc)
+    assert 'hunted by an orc' in situation_text(g)
+
+
+def test_big_hits_do_not_stack_up_quips():
+    import threading
+    gate = threading.Event()
+
+    def held(url, headers, body, timeout):
+        gate.wait(2)
+        return {'choices': [{'message': {'content': 'Ouch.'}}]}
+
+    n = Narrator(CFG, transport=held)
+    g = _blank_game()
+    assert n.quip(10, 'a big hit', g, major=True) is True
+    assert n.quip(11, 'another big hit', g, major=True) is False, \
+        'majors queued up behind an in-flight request'
+    gate.set()
+
+
+def test_level_intro_counts_as_speaking_and_grammar():
+    from depths.narrator import AMBIENT_GAP, situation_text
+    n = Narrator(CFG, transport=Stub())
+    g = _blank_game()
+    g.turns = 500
+    n.level_intro(g)
+    assert n.last_quip_turn == 500
+    assert n.ambient(500 + AMBIENT_GAP - 1, g) is False
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    for x in (4, 5, 6):
+        g.monsters.append(g._make_monster('orc', x, 10))
+    g.monsters.append(g._make_monster('rat', 7, 10))
+    g.compute_fov()
+    text = situation_text(g)
+    assert '3 orcs and a rat that are still asleep' in text, text

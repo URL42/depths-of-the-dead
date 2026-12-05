@@ -206,7 +206,7 @@ def help_pages(g):
         "Doors   + closed (walk in to open), ' open; c closes one.",
         'Keys    . wait  d drink  t throw  x look  e escape  a ability',
         '        c close door   m overview   o options   ? help   q quit',
-        '        / ask MAUSOLEUM.EXE anything (when the narrator is on)',
+        '        / ask the Dungeon AI anything (when the narrator is on)',
         '',
         'You     %s. HP %d/%d   Dmg %d   Level %d   XP %d/%d'
         % ((CLASSES[g.cls]['name'] if g.cls else 'Adventurer'), g.hp,
@@ -289,7 +289,7 @@ OPTIONS = [   # (setting key, label, what it does)
     ('difficulty', 'Difficulty', 'monster HP and Dmg x0.75/1/1.25'),
     ('slow_orcs', 'Slow orcs', 'orcs move every other turn'),
     ('regen', 'HP regen', '1 HP every %d turns' % REGEN_TURNS),
-    ('narrator', 'Narrator', 'MAUSOLEUM.EXE comments and answers /'),
+    ('narrator', 'Narrator', 'Dungeon AI comments and answers /'),
 ]
 
 

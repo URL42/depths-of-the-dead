@@ -1215,3 +1215,37 @@ def test_light_does_not_squeeze_past_corners():
     m = g._make_monster('orc', 9, 9)
     g.px = 2
     assert not g._sees_player(m, 10)
+
+
+def test_new_narrator_events_are_logged():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    g.items += [{'kind': 'whetstone', 'x': 3, 'y': 10},
+                {'kind': 'charm', 'x': 4, 'y': 10}]
+    g.try_move(1, 0)
+    g.try_move(1, 0)
+    picks = [e['kind'] for e in g.log if e['what'] == 'pickup']
+    assert picks == ['whetstone', 'charm']
+    big = g._make_monster('orc', 5, 10)
+    big['dmg'] = g.max_hp // 3 + 1
+    big['awake'], big['tx'], big['ty'] = True, g.px, g.py
+    g.monsters.append(big)
+    g.monsters_turn()
+    assert g.log[-1]['what'] == 'big_hit' and g.log[-1]['kind'] == 'orc'
+    small = g._make_monster('rat', 3, 10)
+    small['awake'], small['tx'], small['ty'] = True, g.px, g.py
+    g.monsters = [small]
+    n = len(g.log)
+    g.monsters_turn()
+    assert not any(e['what'] == 'big_hit' for e in g.log[n:]), 'rat bite is big?'
+
+
+def test_unlock_of_a_side_room_is_logged():
+    g = next(g for _, _, g in _vault_levels(range(1, 200))
+             if any(not (a & g.vault) for a in g.locked_areas))
+    i = next(i for i, a in enumerate(g.locked_areas) if not (a & g.vault))
+    door = next(d for d, a in g.lock_doors if a == i)
+    g.keys = 1
+    g._unlock(*door)
+    assert g.log[-1]['what'] == 'unlock'

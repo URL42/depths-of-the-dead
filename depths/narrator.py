@@ -1,4 +1,4 @@
-"""MAUSOLEUM.EXE: the optional narrator.
+"""The Dungeon AI: the optional narrator.
 
 It talks to any OpenAI-compatible chat API (`POST {base_url}/chat/completions`)
 using only the standard library, so it works with Ollama, LM Studio, vLLM or a
@@ -12,7 +12,7 @@ never goes in the file). Requests run in background threads and their results
 are collected with poll(), so the game never waits on the model. With no
 config, or a model that doesn't answer, the game plays exactly as without it.
 
-Prompts live in depths/prompts/mausoleum.md, not in this code.
+Prompts live in depths/prompts/dungeon_ai.md, not in this code.
 """
 from __future__ import annotations
 
@@ -25,10 +25,11 @@ import threading
 import time
 import urllib.request
 
-from .rules import ABILITY_NAMES, CLASSES, is_boss_depth, plural
+from .rules import ABILITY_NAMES, CLASSES, is_boss_depth, plural, with_article
 
-NAME = 'MAUSOLEUM.EXE'
-QUIP_GAP = 30         # turns between ordinary quips; big moments skip the wait
+NAME = 'Dungeon AI'
+QUIP_GAP = 20         # turns between ordinary quips; big moments skip the wait
+AMBIENT_GAP = 60      # after this many quiet turns, one remark on the situation
 STALE = 15            # seconds a queued quip or level intro stays worth saying
 # Token budgets are generous on purpose: reasoning models (qwen, deepseek...)
 # spend tokens thinking before they answer, and that counts against the
@@ -69,7 +70,7 @@ def load_config(path=None):
 def load_prompts(path=None):
     """Sections of the prompts file: {name: text}, plus 'canned' as a list."""
     path = path or os.path.join(os.path.dirname(__file__), 'prompts',
-                                'mausoleum.md')
+                                'dungeon_ai.md')
     with open(path, encoding='utf-8') as f:
         text = f.read()
     sections = {}
@@ -179,10 +180,46 @@ def event_text(e, first_kill=False):
         return 'the player unlocked a treasure vault and woke its guardians'
     if what == 'amulet':
         return 'the player took Amulet number %d from a dead lich' % e['count']
+    if what == 'level':
+        return 'the player just reached experience level %d' % e['level']
+    if what == 'big_hit':
+        return 'a %s just hit the player for %d damage in a single blow' % (
+            e['kind'], e['dmg'])
+    if what == 'unlock':
+        return 'the player unlocked a locked room with a key'
+    if what == 'pickup':
+        return 'the player found a %s (%s)' % (
+            e['kind'], '+1 damage' if e['kind'] == 'whetstone' else '+2 max HP')
     return None
 
 
-MAJOR = ('vault', 'amulet')
+MAJOR = ('vault', 'amulet', 'big_hit')
+
+
+def situation_text(g):
+    """What's going on right now, for a remark after a quiet stretch. Only
+    what the player can see."""
+    def group(awake):
+        counts = {}
+        for m in g.monsters:
+            if g.can_see_monster(m) and m['awake'] == awake:
+                counts[m['kind']] = counts.get(m['kind'], 0) + 1
+        parts = [with_article(k) if n == 1 else '%d %s' % (n, plural(k, n))
+                 for k, n in sorted(counts.items())]
+        return ' and '.join(parts), sum(counts.values())
+
+    awake, _ = group(True)
+    asleep, n_asleep = group(False)
+    if awake:
+        return 'the player is being hunted by %s in plain sight' % awake
+    if g.hp * 10 < g.max_hp * 4:
+        return ('nothing is attacking right now, but the player is limping '
+                'around depth %d on %d HP' % (g.depth, g.hp))
+    if asleep:
+        return 'the player is creeping past %s that %s still asleep' % (
+            asleep, 'is' if n_asleep == 1 else 'are')
+    return ('it has been quiet for a while; the player is exploring depth '
+            '%d, nothing in sight' % g.depth)
 
 
 def level_feeling(g):
@@ -288,11 +325,20 @@ class Narrator:
         """A tiny request so the model is loaded before the first real line."""
         self._start('warmup', [{'role': 'user', 'content': 'ok'}], 1, 1)
 
+    def ambient(self, turn, g):
+        """After AMBIENT_GAP quiet turns, one remark on the situation.
+        Returns True if a request was started."""
+        if turn - self.last_quip_turn < AMBIENT_GAP:
+            return False
+        return self.quip(turn, situation_text(g), g)
+
     def quip(self, turn, event, g, major=False):
-        """Comment on an event, at most once per QUIP_GAP turns (big moments
-        skip the wait). Returns True if a request was started."""
-        if not major and (turn - self.last_quip_turn < QUIP_GAP
-                          or self.pending):
+        """Comment on an event, at most once per QUIP_GAP turns. Big moments
+        skip that wait, but nothing queues behind a request already in
+        flight (a long fight full of big hits mustn't stack up quips).
+        Returns True if a request was started."""
+        if self.pending or (not major and
+                            turn - self.last_quip_turn < QUIP_GAP):
             return False
         self.last_quip_turn = turn
         self._start('quip', self._messages('quip', event=event,
@@ -301,6 +347,7 @@ class Narrator:
         return True
 
     def level_intro(self, g):
+        self.last_quip_turn = g.turns     # an intro counts as speaking
         self._start('level', self._messages('level', depth=g.depth,
                                             feeling=level_feeling(g)),
                     QUIP_TOKENS, QUIP_CHARS)

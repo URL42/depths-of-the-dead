@@ -680,10 +680,12 @@ class Game:
         elif it['kind'] == 'whetstone':
             self.p_dmg += 1
             self.say("You sharpen your blade. +1 damage.", 'good')
+            self.log_event('pickup', kind='whetstone')
         elif it['kind'] == 'charm':
             self.max_hp += 2
             self.hp += 2
             self.say("A vital charm. +2 max HP.", 'good')
+            self.log_event('pickup', kind='charm')
         elif it['kind'] == 'scroll':
             self._reveal_layout()
             self.say("The scroll reveals this level's layout.", 'good')
@@ -850,6 +852,7 @@ class Game:
         tiles = self.locked_areas[area] if area is not None else set()
         if not (tiles & self.vault):
             self.say("The key turns. The lock clicks open.", 'good')
+            self.log_event('unlock')
             return True
         self.say("The key turns. The vault door grinds open!", 'good')
         self.log_event('vault')
@@ -999,6 +1002,8 @@ class Game:
         self.killer = m['kind']
         self.flash.add((self.px, self.py))
         self.say("The %s %s you for %d." % (m['kind'], verb, m['dmg']), 'hurt')
+        if m['dmg'] * 3 >= self.max_hp:          # a third of you in one blow
+            self.log_event('big_hit', kind=m['kind'], dmg=m['dmg'])
         if (MONSTER_TYPES[m['kind']].get('drain') and self.hp > 0
                 and m['hp'] < m['max_hp']):
             # Half the bite: out-hit that and you win the exchange.

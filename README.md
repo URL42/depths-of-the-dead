@@ -50,7 +50,7 @@ start, and each has one ability on the `a` key with a cooldown.
 | `t` + direction | throw a dagger |
 | `c` + direction | close an open door |
 | `a` | class ability (Shield Bash needs a direction) |
-| `/` | ask MAUSOLEUM.EXE a question |
+| `/` | ask the Dungeon AI a question |
 | `x` | look around: move a cursor to inspect tiles (no turn) |
 | `m` | map overview: the whole level at half height (no turn) |
 | `o` | options |
@@ -116,7 +116,7 @@ Press `o` in the game. Settings are saved to `~/.depths_settings.json`.
 | Difficulty | normal | easy / hard: monster HP and damage x0.75 / x1.25 |
 | Slow orcs | on | orcs move every other turn |
 | HP regen | on | regain 1 HP every 5 turns |
-| Narrator | on | MAUSOLEUM.EXE's comments and answers (needs setup, see below) |
+| Narrator | on | The Dungeon AI's comments and answers (needs setup, see below) |
 
 A run that uses any non-default setting is marked `+` in the high scores.
 
@@ -137,15 +137,18 @@ after a bad fight. Saves live in `~/.depths_saves/`. A saved run isn't
 scored until it really ends. Saves from before locked rooms were added
 (December 2026) show as "from another version" and can't be loaded.
 
-## The narrator: MAUSOLEUM.EXE (optional)
+## The narrator: the Dungeon AI (optional)
 
-The dungeon is run by MAUSOLEUM.EXE, a glitchy, gleefully unhinged dungeon
+The dungeon is run by the Dungeon AI, a glitchy, gleefully unhinged dungeon
 operating system that's delighted by your gory demise. With a language model
 set up, it:
 
 - announces each new level,
-- quips about big moments (first kills, vaults, close calls, amulets),
-- writes your eulogy on the recap screen,
+- quips about what happens: first kills, level-ups, big hits, close calls,
+  whetstones and charms, unlocked rooms, vaults and amulets (at most one
+  ordinary quip every 20 turns),
+- says something every now and then when it's been quiet for a while,
+- writes your eulogy on the recap screen (Esc or Enter skips the wait),
 - answers questions: press `/` and type. It only knows what you can see.
 
 It works with any OpenAI-compatible chat API: Ollama, LM Studio, vLLM or a
@@ -164,7 +167,7 @@ environment variable that holds your key, never the key itself. Requests run
 in the background, one at a time, so the game never waits on the model. If
 it's off, not set up, or not answering, everything plays the same and the
 recap uses a canned eulogy. Turn it off in Options; that doesn't mark your
-run as custom. Its prompts are in `depths/prompts/mausoleum.md`.
+run as custom. Its prompts are in `depths/prompts/dungeon_ai.md`.
 
 ## Run recaps
 

@@ -183,7 +183,7 @@ def test_get_eulogy_skip_and_off():
         raise OSError('slow')
 
     g = Game(1)
-    term = LineTerm([], keys=['x'])          # any key skips the wait
+    term = LineTerm([], keys=['l', 'l', 'esc'])   # moves ignored, Esc skips
     term.render_recap = lambda lines, footer: None
     import time
     t = time.monotonic()
@@ -191,3 +191,43 @@ def test_get_eulogy_skip_and_off():
     assert time.monotonic() - t < 1 and text, 'skip should fall back to canned'
     g.settings['narrator'] = False
     assert get_eulogy(g, term, None, ['x']) is None
+
+
+def test_get_eulogy_ignores_movement_keys():
+    # Dying mid-fight, you're still pressing keys: they must not skip it.
+    from depths.app import get_eulogy
+
+    def slowish(url, headers, body, timeout):
+        import time
+        time.sleep(0.3)
+        return {'choices': [{'message': {'content': 'You died nobly-ish.'}}]}
+
+    g = Game(1)
+    term = LineTerm([], keys=['l', 'l', 'j'])
+    term.render_recap = lambda lines, footer: None
+    assert get_eulogy(g, term, _narrator(slowish), ['x']) == \
+        'You died nobly-ish.', 'a movement key skipped the eulogy'
+    assert term.keys == [], 'the keys should have been read and ignored'
+
+
+def test_major_events_route_through_narrate_events():
+    from depths.app import narrate_events
+
+    class Spy:
+        def __init__(self):
+            self.calls = []
+
+        def quip(self, turn, text, game, major=False):
+            self.calls.append((text, major))
+
+        def level_intro(self, game):
+            pass
+
+    g = Game(1)
+    g.log_event('level', level=2)
+    g.log_event('big_hit', kind='orc', dmg=9)
+    g.log_event('unlock')
+    spy = Spy()
+    narrate_events(g, spy, 0, set())
+    assert [m for _, m in spy.calls] == [False, True, False]
+    assert 'level 2' in spy.calls[0][0] and 'orc' in spy.calls[1][0]

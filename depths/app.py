@@ -119,9 +119,9 @@ def narrate_events(game, narrator, start, killed, speak=True):
 
 
 def ask_flow(game, term, narrator):
-    """/ : type a question, wait for MAUSOLEUM.EXE's answer, show it."""
+    """/ : type a question, wait for the Dungeon AI's answer, show it."""
     if not narrator_on(game, narrator):
-        game.say("MAUSOLEUM.EXE is offline (narrator off, or not set up).")
+        game.say("The Dungeon AI is offline (narrator off, or not set up).")
         return
     question = term.read_line([NAME, '', 'Ask anything. It only knows what '
                                'you can see.', 'Enter sends, Esc cancels.',
@@ -131,7 +131,7 @@ def ask_flow(game, term, narrator):
     narrator.reset()                     # an old answer can't turn up now
     narrator.ask(question, game, '\n'.join(sum(help_pages(game), [])))
     term.render_help([NAME, '', 'You asked: ' + question[:W - 14], '',
-                      'MAUSOLEUM.EXE is thinking... (Esc gives up)'])
+                      'The Dungeon AI is thinking... (Esc gives up)'])
     deadline = time.monotonic() + narrator.long_timeout() + 2
     answer = None
     while answer is None and time.monotonic() < deadline:
@@ -146,7 +146,7 @@ def ask_flow(game, term, narrator):
                 return
             if k is None:
                 time.sleep(0.03)         # Windows get_key doesn't wait
-    answer = answer or "...static. MAUSOLEUM.EXE isn't answering right now."
+    answer = answer or "...static. The Dungeon AI isn't answering right now."
     term.render_help([NAME, ''] + wrap('You asked: ' + question, W - 2)
                      + [''] + wrap(answer, W - 2) + ['', 'Any key returns.'])
     term.wait_key()
@@ -229,6 +229,8 @@ def play(game, term, seeded=False, narrator=None):
         if narrator is not None and len(game.log) > log_seen:
             log_seen = narrate_events(game, narrator, log_seen, killed,
                                       speak=narrator_on(game, narrator))
+        if acted and narrator_on(game, narrator):
+            narrator.ambient(game.turns, game)
 
 
 def escape_prompt(game, term):
@@ -400,23 +402,26 @@ def tidy_path(path):
 
 
 def get_eulogy(game, term, narrator, lines):
-    """MAUSOLEUM.EXE's eulogy: from the model if it answers in time (any key
-    skips the wait), else a canned line. None if the narrator is switched off."""
+    """The Dungeon AI's eulogy: from the model if it answers in time, else a
+    canned line. None if the narrator is switched off. Only Esc or Enter
+    skips the wait: you're often still pressing movement keys as you die."""
     if not game.settings.get('narrator', True):
         return None
     if narrator is not None:
         narrator.reset()                 # drop leftover quips from the run
         narrator.eulogy(lines)
         term.render_recap(lines, [NAME + ' is composing your obituary...',
-                                  'Any key skips.'])
+                                  'Esc or Enter skips.'])
         deadline = time.monotonic() + narrator.long_timeout() + 2
         while time.monotonic() < deadline:
             for tag, text in narrator.poll():
                 if tag == 'eulogy':
                     return text
-            if term.get_key() is not None:
+            k = term.get_key()
+            if k in ('esc', '\n', '\r'):
                 break
-            time.sleep(0.03)
+            if k is None:
+                time.sleep(0.03)
     return canned_eulogy() or None
 
 
@@ -475,7 +480,7 @@ def run_games(term, args, settings, cls, game=None, seeded=False,
 
 
 def make_narrator():
-    """MAUSOLEUM.EXE if ~/.depths_narrator.json is set up, else None."""
+    """The Dungeon AI if ~/.depths_narrator.json is set up, else None."""
     config = load_config()
     if config is None:
         return None
