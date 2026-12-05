@@ -316,4 +316,4 @@ def test_map_scroll_drawing():
 
 def test_lit_walls_stand_out():
     from depths.screens import COL_WALL_MEM, COL_WALL_VIS
-    assert COL_WALL_VIS == 183 and COL_WALL_MEM == 239
+    assert COL_WALL_VIS == 147 and COL_WALL_MEM == 239

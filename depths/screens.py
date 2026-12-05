@@ -50,7 +50,7 @@ WAIT_KEYS = {'.', ' ', '5'}
 
 # Walls and floor within your light are drawn flat and
 # bright, everything else dim from memory.
-COL_WALL_VIS = 183    # lavender: walls your light falls on
+COL_WALL_VIS = 147    # lavender: walls your light falls on
 COL_FLOOR_VIS = 243   # the original's lit floor dot
 COL_FLOOR_MEM = 237
 COL_WALL_MEM = 239    # dark grey: walls out of your light
