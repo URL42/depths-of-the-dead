@@ -63,3 +63,15 @@ def test_score_file_io():
         assert err and rank == 0, 'unreadable file should report an error'
         assert os.path.isdir(q) and not os.path.exists(q + '.bak'), \
             'unreadable score file was moved or overwritten'
+
+
+def test_default_paths_follow_home(tmp_path):
+    # conftest points HOME at a temp folder; the defaults must land there.
+    import os
+
+    from depths.storage import load_scores, record_run
+    entry = {'score': 1, 'depth': 1, 'level': 1, 'kills': 0, 'seed': 1,
+             'cause': 'quit', 'seeded': False, 'date': '2026-12-05'}
+    record_run(entry)
+    assert os.path.exists(os.path.join(os.environ['HOME'], '.depths_scores.json'))
+    assert load_scores() == [entry]

@@ -24,8 +24,6 @@ MAX_SCORES = 10
 _ENTRY_INTS = ('score', 'depth', 'level', 'kills', 'seed')
 
 
-
-
 def make_entry(game, cause, seeded):
     return {'score': game.score, 'depth': game.depth, 'level': game.level,
             'kills': game.kills, 'cause': cause, 'seed': game.seed,
