@@ -244,8 +244,8 @@ class Game:
             self.stairs = goal
             self.tiles[goal[1]][goal[0]] = '>'
         else:
-            # Boss depth: no stairs until the amulet is taken. The amulet sits in the last room with
-            # the lich beside it.
+            # Boss depth: no stairs until the amulet is taken. The amulet
+            # sits in the last room with the lich beside it.
             self.stairs = None
             self.items.append({'kind': 'amulet', 'x': goal[0], 'y': goal[1]})
             for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1),
@@ -561,7 +561,7 @@ class Game:
                     'charm': "A charm: +2 max HP, permanent.",
                     'dagger': "A dagger: t throws it.",
                     'scroll': "A map scroll: reveals this level.",
-                    'amulet': "The Amulet! Kill the lich, take it, escape.",
+                    'amulet': "The Amulet! Take it, then e escapes or go deeper.",
                 }[it['kind']][:-1] + on + '.'
         t = self.tiles[y][x]
         what = {'#': "A wall.", '>': "Stairs down."}.get(t, "Floor.")
@@ -585,8 +585,11 @@ class Game:
             self._hit_monster(m, self.p_dmg)
             return True
         self.px, self.py = nx, ny
+        # Check for stairs *before* the pickup: taking an amulet turns its
+        # tile into stairs, and that must not drop you a depth at once.
+        was_stairs = self.tiles[ny][nx] == '>'
         self.check_pickup()
-        if self.tiles[ny][nx] == '>':
+        if was_stairs:
             self.depth += 1
             self.score += 25
             self.say("You descend to depth %d." % self.depth)
@@ -1636,6 +1639,23 @@ def test_amulet_bound_until_lich_dies():
     assert g.amulets == 1, 'killing the lich did not release the amulet'
 
 
+def test_walk_onto_amulet_stays():
+    g = Game(4)
+    g.depth = BOSS_EVERY
+    g._gen_level()
+    g.monsters = [m for m in g.monsters if m['kind'] != 'lich']   # slain
+    a = [it for it in g.items if it['kind'] == 'amulet'][0]
+    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        if g.tiles[a['y'] + dy][a['x'] + dx] == '.':
+            break
+    g.monsters = []
+    g.px, g.py = a['x'] + dx, a['y'] + dy
+    g.try_move(-dx, -dy)                     # walk onto the amulet
+    assert g.depth == BOSS_EVERY and g.amulets == 1, \
+        'walking onto the amulet dropped you a depth (now %d)' % g.depth
+    assert g.tiles[a['y']][a['x']] == '>'
+
+
 def test_two_items_one_tile():
     g = _blank_game()
     _carve_row(g, 10, 1, 20)
@@ -1987,6 +2007,8 @@ def run_tests():
         ('amulet bound until the lich dies',
          test_amulet_bound_until_lich_dies),
         ('two items on one tile; stairs under items', test_two_items_one_tile),
+        ('walking onto the amulet keeps you on the level',
+         test_walk_onto_amulet_stays),
         ('settings: defaults, invalid, custom marking',
          test_settings_defaults_and_custom),
         ('fog off shows walls only', test_fog_off_shows_walls_only),
@@ -2106,7 +2128,7 @@ def escape_prompt(game, term):
              % (game.amulets, '' if game.amulets == 1 else 's', game.amulets),
              'warn')
     term.render(game)
-    if term.wait_key() == 'y':
+    if term.wait_key() in ('y', 'Y'):
         game.escape()
     else:
         game.say("You stay in the depths.")

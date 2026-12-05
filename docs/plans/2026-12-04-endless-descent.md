@@ -66,3 +66,13 @@ branch. You play it, then we merge.
 - The climb back up (option 2 from the discussion): needs levels to be
   remembered.
 - New boss kinds for deeper tiers instead of an ever-stronger lich.
+
+## Review fixes
+
+- Walking onto a freed amulet took you straight down a depth: the pickup turned
+  the tile into stairs before the stairs check ran. The stairs check now looks
+  at the tile from before the pickup. A regression test walks onto the amulet.
+- `Y` is accepted at the escape prompt. Look-mode amulet text now matches the
+  plan.
+- Left as is: a 10+ amulet run's cause is cut to "escaped, 10 amulet" in the
+  score table (needs depth 80+).
