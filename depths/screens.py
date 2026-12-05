@@ -9,13 +9,16 @@ import time
 
 from .rules import (
     BOSS_EVERY,
+    CLOSED,
     DEFAULT_SETTINGS,
     DIFFICULTY_SCALE,
     ITEM_TYPES,
+    LOCKED,
     LOSE_TRACK_TURNS,
     MAX_DAGGERS,
     MAX_POTIONS,
     MONSTER_TYPES,
+    OPEN,
     REGEN_TURNS,
     THROW_RANGE,
     VIEW_H,
@@ -48,11 +51,14 @@ COL_WALL_VIS = 145
 COL_WALL_MEM = 238
 COL_STAIR_VIS = 226
 COL_STAIR_MEM = 100
+COL_DOOR_VIS = 137
+COL_DOOR_MEM = 94
+COL_LOCKED = 220
 COL_PLAYER = 230
 COL_MON = {'rat': 173, 'orc': 208, 'wraith': 51, 'lich': 135,
            'slime': 70, 'archer': 179, 'shade': 99, 'vampire': 125}
 COL_ITEM = {'potion': 196, 'whetstone': 250, 'charm': 201, 'amulet': 226,
-            'dagger': 252, 'scroll': 229}
+            'dagger': 252, 'scroll': 229, 'key': 220}
 COL_HP_OK = 71
 COL_HP_LOW = 178
 COL_HP_CRIT = 160
@@ -84,7 +90,7 @@ def overview_lines(g):
     """The whole map squeezed into VIEW_H rows, two map rows per line.
     Shows what tile_glyph would (seen tiles, or walls with fog off), with
     priority @ > stairs > floor > wall. Pure, so tested."""
-    rank = {'@': 4, '>': 3, '.': 2, '#': 1, ' ': 0}
+    rank = {'@': 5, '>': 4, '+': 3, '.': 2, '#': 1, ' ': 0}
     lines = []
     for sy in range(VIEW_H):
         row = []
@@ -123,6 +129,12 @@ def tile_glyph(g, x, y):
         ch, col = '#', COL_WALL_VIS if vis else COL_WALL_MEM
     elif t == '>':
         ch, col = '>', COL_STAIR_VIS if vis else COL_STAIR_MEM
+    elif t in (CLOSED, LOCKED):
+        ch = '+'
+        col = (COL_LOCKED if t == LOCKED else COL_DOOR_VIS) if vis \
+            else COL_DOOR_MEM
+    elif t == OPEN:
+        ch, col = "'", COL_DOOR_VIS if vis else COL_DOOR_MEM
     else:
         ch, col = '.', COL_FLOOR_VIS if vis else COL_FLOOR_MEM
     if vis:
@@ -150,7 +162,7 @@ def help_pages(g):
         'Move    hjkl or arrows, yubn diagonals. Walk into a foe to',
         '        attack it. Step onto > to go one depth deeper.',
         'Keys    . wait   d drink   t throw   x look   e escape',
-        '        m map overview   o options   ? help   q quit',
+        '        c close door   m overview   o options   ? help   q quit',
         '',
         'You     HP %d/%d   Dmg %d   Level %d   XP %d/%d'
         % (g.hp, g.max_hp, g.p_dmg, g.level, g.xp, g.xp_next),
@@ -170,6 +182,7 @@ def help_pages(g):
         % THROW_RANGE,
         '                      your Dmg; walk over it to pick it up',
         '        ?  map scroll reveals the layout of this level',
+        "        -  key        unlocks this level's vault door (gold +)",
         '        "  amulet     every %d depths; take it, then e escapes'
         % BOSS_EVERY,
         '',
@@ -200,12 +213,14 @@ def help_pages(g):
                 notes.append('depth %d+' % first)
         if base['flee']:
             notes.append('flees when hurt')
+        if base.get('no_doors'):
+            notes.append('no doors')
         if base['fast']:
             notes.append('sometimes moves twice')
         if base['slow'] and g.settings['slow_orcs']:
             notes.append('slow, can be outrun')
         if base.get('splits'):
-            notes.append('splits when hit')
+            notes.append('splits')
         if base.get('ranged'):
             notes.append('shoots up to %d tiles' % base['ranged'])
         if base.get('hidden'):
@@ -265,7 +280,9 @@ def status_lines(g):
         ' Level %d   XP %d/%d   Pack %s!%d %s)%d%s\x1b[0m   Score %d   ? help'
         % (g.level, g.xp, g.xp_next, fg(COL_ITEM['potion']), g.potions,
            fg(COL_ITEM['dagger']), g.daggers,
-           ' %s"%d' % (fg(COL_ITEM['amulet']), g.amulets) if g.amulets else '',
+           (' %s-%d' % (fg(COL_ITEM['key']), g.keys) if g.keys else '')
+           + (' %s"%d' % (fg(COL_ITEM['amulet']), g.amulets)
+              if g.amulets else ''),
            g.score),
     ]
 

@@ -110,3 +110,16 @@ def test_status_fits_late_game():
     for line in status_lines(g):
         plain = re.sub(r'\x1b\[[0-9;]*m', '', line)
         assert len(plain) <= W, 'status too wide (%d): %r' % (len(plain), plain)
+
+
+def test_door_glyphs():
+    from depths.rules import CLOSED, LOCKED, OPEN
+    from depths.screens import COL_LOCKED
+    g = _blank_game()
+    _carve_row(g, 10, 1, 10)
+    g.px, g.py = 2, 10
+    g.tiles[10][4], g.tiles[10][3] = CLOSED, OPEN
+    g.tiles[9][2] = LOCKED
+    g.compute_fov()
+    assert tile_glyph(g, 4, 10)[0] == '+' and tile_glyph(g, 3, 10)[0] == "'"
+    assert tile_glyph(g, 2, 9) == ('+', COL_LOCKED)

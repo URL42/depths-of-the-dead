@@ -78,7 +78,9 @@ def play(game, term):
             sys.stdout.write('\x1b[2J')
             continue
         acted = False
-        if key == 't':
+        if key == 'c':
+            acted = close_prompt(game, term)
+        elif key == 't':
             acted = throw_prompt(game, term)
         elif key in MOVES:
             acted = game.try_move(*MOVES[key])
@@ -103,6 +105,17 @@ def escape_prompt(game, term):
         game.escape()
     else:
         game.say("You stay in the depths.")
+
+
+def close_prompt(game, term):
+    """Ask for a direction and close the door there. True if a turn was used."""
+    game.say("Close which door? Direction key, or any other key to cancel.")
+    term.render(game)
+    k = term.wait_key()
+    if k in MOVES:
+        return game.close_door(*MOVES[k])
+    game.say("Never mind.")
+    return False
 
 
 def throw_prompt(game, term):

@@ -24,19 +24,26 @@ SPLIT_MIN_HP = 4       # slimes left with less than this don't split
 START_DAGGERS = 2
 MAX_DAGGERS = 5
 THROW_RANGE = 6
+DOOR_CHANCE = 0.6      # chance a 1-wide room entrance gets a door
+VAULT_CHANCE = 0.34    # chance a level (depth 2+, not a boss depth) has a vault
+GUARDIAN_HP = 1.5      # vault guardians have this much more HP than usual
+
+# Door tiles. Closed and locked doors block sight and movement.
+CLOSED, OPEN, LOCKED = '+', "'", '='
 
 MONSTER_TYPES = {
     # fast: chance of a bonus step after moving.
     # slow: moves only every other turn (still attacks every turn).
+    # no_doors: can't open closed doors.
     'rat':    dict(glyph='r', hp=6,  dmg=2, xp=5,  wake=4, flee=True,
-                   fast=0.0,  slow=False),
+                   fast=0.0,  slow=False, no_doors=True),
     'orc':    dict(glyph='o', hp=14, dmg=4, xp=12, wake=6, flee=False,
                    fast=0.0,  slow=True),
     'wraith': dict(glyph='W', hp=9,  dmg=6, xp=18, wake=8, flee=False,
                    fast=0.25, slow=False),
     # splits: a hit that leaves >= SPLIT_MIN_HP splits off a copy.
     'slime':  dict(glyph='s', hp=12, dmg=2, xp=4,  wake=4, flee=False,
-                   fast=0.0,  slow=False, splits=True),
+                   fast=0.0,  slow=False, splits=True, no_doors=True),
     # ranged: shoots you from up to this many tiles when it can see you.
     'archer': dict(glyph='a', hp=8,  dmg=3, xp=14, wake=7, flee=False,
                    fast=0.0,  slow=False, ranged=5),
@@ -59,6 +66,7 @@ ITEM_TYPES = {
     'amulet':    '"',
     'dagger':    ')',
     'scroll':    '?',
+    'key':       '-',
 }
 # Random floor items; repeats weight the odds. Never the amulet.
 RANDOM_ITEMS = ['potion'] * 3 + ['whetstone'] * 2 + ['charm'] * 2 + \
@@ -72,6 +80,10 @@ SETTING_CHOICES = {'fog': [True, False],
                    'slow_orcs': [True, False],
                    'regen': [True, False]}
 DIFFICULTY_SCALE = {'easy': 0.75, 'normal': 1.0, 'hard': 1.25}
+
+
+def blocks_sight(t):
+    return t == '#' or t == CLOSED or t == LOCKED
 
 
 def sign(v):
@@ -156,6 +168,8 @@ class Game:
         self.rooms = []
         self.links = []      # (room index, room index) pairs joined by tunnels
         self.potions = 0
+        self.keys = 0
+        self.vault = set()   # floor tiles of this level's vault, if any
         self.daggers = START_DAGGERS
         self.turns = 0       # player turns taken; drives HP regen
         self.flash = set()   # tiles hit this turn; the renderer highlights them
@@ -169,6 +183,9 @@ class Game:
 
     def _gen_level(self):
         rng = self.rng
+        if self.keys:
+            self.keys = 0
+            self.say("Your unused key crumbles to dust.")
         self.tiles = [['#'] * W for _ in range(H)]
         self.visible = set()
         self.seen = set()
@@ -216,6 +233,12 @@ class Game:
             self._tunnel(ax + aw // 2, ay + ah // 2, bx + bw // 2, by + bh // 2)
             self.links.append((a, b))
 
+        self.vault = set()
+        if (self.depth >= 2 and not is_boss_depth(self.depth)
+                and rng.random() < VAULT_CHANCE):
+            self._carve_vault()
+        self._place_doors(rooms)
+
         sx, sy, sw, sh = rooms[0]
         self.spawn = (sx + sw // 2, sy + sh // 2)
         gx, gy, gw, gh = rooms[-1]
@@ -237,11 +260,14 @@ class Game:
                     self.monsters.append(self._make_monster('lich', lx, ly))
                     occupied.add((lx, ly))
                     break
+        if self.vault:
+            self._stock_vault(occupied)
 
         n_mon = min(3 + self.depth, 9) * AREA_SCALE
         n_items = self.rng.randint(3 * AREA_SCALE, 5 * AREA_SCALE)
         floor_tiles = [(x, y) for y in range(H) for x in range(W)
-                       if self.tiles[y][x] == '.' and (x, y) not in occupied]
+                       if self.tiles[y][x] == '.' and (x, y) not in occupied
+                       and (x, y) not in self.vault]
 
         placed = 0
         tries = 0
@@ -269,6 +295,87 @@ class Game:
             placed += 1
 
         self.compute_fov()
+
+    def _carve_vault(self):
+        """Carve a small room into solid rock, joined to the level by one
+        tunnel, and lock its only entrance. Fills self.vault; leaves the map
+        untouched if no spot works."""
+        rng = self.rng
+        for _ in range(300):
+            w, h = rng.randint(4, 6), rng.randint(3, 4)
+            x, y = rng.randint(3, W - 4 - w), rng.randint(3, H - 4 - h)
+            # the room and the ring around it must be solid rock
+            if any(self.tiles[yy][xx] != '#'
+                   for yy in range(y - 1, y + h + 1)
+                   for xx in range(x - 1, x + w + 1)):
+                continue
+            cx, cy = x + w // 2, y + h // 2
+            floor = [(fx, fy) for fy in range(H) for fx in range(W)
+                     if self.tiles[fy][fx] == '.']
+            tx, ty = min(floor, key=lambda q: abs(q[0] - cx) + abs(q[1] - cy))
+            saved = [row[:] for row in self.tiles]
+            for yy in range(y, y + h):
+                for xx in range(x, x + w):
+                    self.tiles[yy][xx] = '.'
+            self._tunnel(cx, cy, tx, ty)
+            # Exactly one opening in the ring around the room (corners
+            # count: you can move diagonally), and not on a corner.
+            ring = [(xx, yy) for yy in range(y - 1, y + h + 1)
+                    for xx in range(x - 1, x + w + 1)
+                    if not (x <= xx < x + w and y <= yy < y + h)]
+            corners = {(x - 1, y - 1), (x + w, y - 1),
+                       (x - 1, y + h), (x + w, y + h)}
+            gaps = [q for q in ring if self.tiles[q[1]][q[0]] != '#']
+            if len(gaps) != 1 or gaps[0] in corners:
+                self.tiles = saved
+                continue
+            self.tiles[gaps[0][1]][gaps[0][0]] = LOCKED
+            self.vault = {(xx, yy) for yy in range(y, y + h)
+                          for xx in range(x, x + w)}
+            return
+
+    def _place_doors(self, rooms):
+        """Doors (mostly closed) in 1-wide gaps where a corridor meets a
+        room: walls on both sides along the room's edge."""
+        rng = self.rng
+        for (x, y, w, h) in rooms:
+            edges = ([(xx, y - 1, 1, 0) for xx in range(x, x + w)]
+                     + [(xx, y + h, 1, 0) for xx in range(x, x + w)]
+                     + [(x - 1, yy, 0, 1) for yy in range(y, y + h)]
+                     + [(x + w, yy, 0, 1) for yy in range(y, y + h)])
+            for ex, ey, ax, ay in edges:
+                if not (0 < ex < W - 1 and 0 < ey < H - 1):
+                    continue
+                if self.tiles[ey][ex] != '.':
+                    continue
+                if (self.tiles[ey - ay][ex - ax] == '#'
+                        and self.tiles[ey + ay][ex + ax] == '#'
+                        and rng.random() < DOOR_CHANCE):
+                    self.tiles[ey][ex] = CLOSED if rng.random() < 0.7 else OPEN
+
+    def _stock_vault(self, occupied):
+        """Loot and sleeping guardians inside the vault, and its key
+        somewhere you can reach without going through the vault."""
+        rng = self.rng
+        spots = rng.sample(sorted(self.vault), 7)
+        n_items, n_guards = rng.randint(3, 4), rng.randint(2, 3)
+        for i, (x, y) in enumerate(spots[:n_items]):
+            kind = rng.choice(['whetstone', 'charm']) if i == 0 \
+                else rng.choice(RANDOM_ITEMS)
+            self.items.append({'kind': kind, 'x': x, 'y': y})
+            occupied.add((x, y))
+        for x, y in spots[n_items:n_items + n_guards]:
+            m = self._make_monster(self._pick_kind(), x, y)
+            m['hp'] = m['max_hp'] = int(m['max_hp'] * GUARDIAN_HP)
+            m['guardian'] = True
+            self.monsters.append(m)
+            occupied.add((x, y))
+        reach = self.flood_reachable(through_locked=False)
+        key_spots = sorted(q for q in reach if self.tiles[q[1]][q[0]] == '.'
+                           and q not in occupied and q not in self.vault)
+        kx, ky = rng.choice(key_spots)
+        self.items.append({'kind': 'key', 'x': kx, 'y': ky})
+        occupied.add((kx, ky))
 
     def _overlaps(self, x, y, w, h, rooms):
         for (x2, y2, w2, h2) in rooms:
@@ -321,8 +428,9 @@ class Game:
                 return it
         return None
 
-    def flood_reachable(self, sx=None, sy=None):
-        """BFS over non-wall tiles from spawn (or given point). Pure rules."""
+    def flood_reachable(self, sx=None, sy=None, through_locked=True):
+        """Tiles reachable from spawn (or a given point). Doors count as
+        passable; locked ones only if through_locked."""
         if sx is None:
             sx, sy = self.spawn
         start = (sx, sy)
@@ -337,7 +445,10 @@ class Game:
             seen.add((x, y))
             for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                 nx, ny = x + dx, y + dy
-                if 0 <= nx < W and 0 <= ny < H and self.tiles[ny][nx] != '#':
+                if not (0 <= nx < W and 0 <= ny < H):
+                    continue
+                t = self.tiles[ny][nx]
+                if t != '#' and (through_locked or t != LOCKED):
                     stack.append((nx, ny))
         return seen
 
@@ -360,7 +471,7 @@ class Game:
                 y += sy
             if (x, y) == (x1, y1):
                 break
-            if self.tiles[y][x] == '#':
+            if blocks_sight(self.tiles[y][x]):
                 return False
         return True
 
@@ -425,6 +536,11 @@ class Game:
             self.say("A dagger. You can't carry more.")
             return
         self.items.remove(it)
+        if it['kind'] == 'key':
+            self.keys += 1
+            self.say("You pick up a key. It must open a vault on this level.",
+                     'good')
+            return
         if it['kind'] == 'dagger':   # no score: thrown daggers come back
             self.daggers += 1
             self.say("You pick up a dagger (%d/%d)."
@@ -502,7 +618,8 @@ class Game:
         target = None
         for _ in range(THROW_RANGE):
             nx, ny = x + dx, y + dy
-            if not (0 <= nx < W and 0 <= ny < H) or self.tiles[ny][nx] == '#':
+            if not (0 <= nx < W and 0 <= ny < H) or \
+                    self.tiles[ny][nx] in ('#', CLOSED, LOCKED):
                 break
             x, y = nx, ny
             target = self.monster_at(x, y)
@@ -543,10 +660,15 @@ class Game:
                     'charm': "A charm: +2 max HP, permanent.",
                     'dagger': "A dagger: t throws it.",
                     'scroll': "A map scroll: reveals this level.",
+                    'key': "A key: opens this level's vault.",
                     'amulet': "The Amulet! Take it, then e escapes or go deeper.",
                 }[it['kind']][:-1] + on + '.'
         t = self.tiles[y][x]
-        what = {'#': "A wall.", '>': "Stairs down."}.get(t, "Floor.")
+        what = {'#': "A wall.", '>': "Stairs down.",
+                CLOSED: "A closed door.", OPEN: "An open door.",
+                LOCKED: ("A locked vault door; your key fits." if self.keys
+                         else "A locked vault door. Find its key.")
+                }.get(t, "Floor.")
         return what if (x, y) in self.visible else what[:-1] + " (remembered)."
 
     def wait(self):
@@ -560,8 +682,15 @@ class Game:
         nx, ny = self.px + dx, self.py + dy
         if not (0 <= nx < W and 0 <= ny < H):
             return False
-        if self.tiles[ny][nx] == '#':
+        t = self.tiles[ny][nx]
+        if t == '#':
             return False
+        if t == CLOSED:
+            self.tiles[ny][nx] = OPEN
+            self.say("You open the door.")
+            return True
+        if t == LOCKED:
+            return self._unlock(nx, ny)
         m = self.monster_at(nx, ny)
         if m is not None:
             self._hit_monster(m, self.p_dmg)
@@ -576,6 +705,38 @@ class Game:
             self.score += 25
             self.say("You descend to depth %d." % self.depth)
             self._gen_level()
+        return True
+
+    def _unlock(self, x, y):
+        """Open the vault door with a key; its guardians wake up."""
+        if not self.keys:
+            self.say("Locked. There must be a key on this level.")
+            return False
+        self.keys -= 1
+        self.tiles[y][x] = OPEN
+        self.say("The key turns. The vault door grinds open!", 'good')
+        woke = False
+        for m in self.monsters:
+            if (m['x'], m['y']) in self.vault:
+                m['awake'], m['tx'], m['ty'], m['lost'] = (
+                    True, self.px, self.py, 0)
+                woke = True
+        if woke:
+            self.say("Something in the vault stirs...", 'warn')
+        return True
+
+    def close_door(self, dx, dy):
+        """Close the open door next to you. Returns True if it used a turn."""
+        self.flash = set()
+        x, y = self.px + dx, self.py + dy
+        if not (0 <= x < W and 0 <= y < H) or self.tiles[y][x] != OPEN:
+            self.say("There's no open door there.")
+            return False
+        if self.monster_at(x, y) or self.item_at(x, y):
+            self.say("Something is in the way.")
+            return False
+        self.tiles[y][x] = CLOSED
+        self.say("You close the door.")
         return True
 
     def _hit_monster(self, m, dmg, who='You hit'):
@@ -643,7 +804,7 @@ class Game:
         nx, ny = m['x'] + dx, m['y'] + dy
         if not (0 <= nx < W and 0 <= ny < H):
             return False
-        if self.tiles[ny][nx] == '#':
+        if self.tiles[ny][nx] in ('#', CLOSED, LOCKED):
             return False
         if (nx, ny) == (self.px, self.py):
             return False
@@ -655,6 +816,10 @@ class Game:
         if (nx, ny) == (self.px, self.py):
             if allow_attack:
                 self._hurt_player(m, 'hits')
+            return True
+        if (0 <= nx < W and 0 <= ny < H and self.tiles[ny][nx] == CLOSED
+                and not MONSTER_TYPES[m['kind']].get('no_doors')):
+            self.tiles[ny][nx] = OPEN   # opening the door is its whole move
             return True
         if self._can_walk_to(m, dx, dy):
             m['x'], m['y'] = nx, ny

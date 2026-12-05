@@ -652,3 +652,146 @@ def test_descend_scales_and_regenerates():
     assert g.depth == d0 + 1, 'stairs did not descend'
     reach = g.flood_reachable()
     assert g.stairs in reach and g.spawn in reach, 'new level malformed'
+
+
+# ---- doors, keys and vaults ---------------------------------------------
+
+def test_doors_block_sight_and_open():
+    from depths.rules import CLOSED, OPEN
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    g.tiles[10][5] = CLOSED
+    g.compute_fov()
+    assert (5, 10) in g.visible, 'the door itself should be visible'
+    assert (6, 10) not in g.visible, 'saw through a closed door'
+    g.px = 4
+    assert g.try_move(1, 0) is True, 'opening a door should use the turn'
+    assert g.tiles[10][5] == OPEN and (g.px, g.py) == (4, 10)
+    g.compute_fov()
+    assert (6, 10) in g.visible, 'open door still blocks sight'
+
+
+def test_close_door():
+    from depths.rules import CLOSED, OPEN
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 4, 10
+    g.tiles[10][5] = OPEN
+    rat = g._make_monster('rat', 5, 10)
+    g.monsters.append(rat)
+    assert g.close_door(1, 0) is False, 'closed a door on a monster'
+    g.monsters = []
+    assert g.close_door(1, 0) is True and g.tiles[10][5] == CLOSED
+    assert g.close_door(1, 0) is False, 'closed an already closed door'
+    assert g.close_door(-1, 0) is False, 'closed a floor tile'
+
+
+def test_monsters_and_doors():
+    from depths.rules import CLOSED, OPEN
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    g.tiles[10][5] = CLOSED
+    rat = g._make_monster('rat', 6, 10)
+    rat['awake'], rat['tx'], rat['ty'] = True, 2, 10
+    g.monsters.append(rat)
+    for _ in range(3):
+        g.monsters_turn()
+    assert g.tiles[10][5] == CLOSED and rat['x'] == 6, 'a rat opened a door'
+    g.monsters = []
+    orc = g._make_monster('orc', 6, 10)
+    orc['awake'], orc['tx'], orc['ty'], orc['slow'] = True, 2, 10, False
+    g.monsters.append(orc)
+    g.monsters_turn()
+    assert g.tiles[10][5] == OPEN and orc['x'] == 6, \
+        'opening the door should be the whole move'
+    g.monsters_turn()
+    assert orc['x'] == 5, 'orc did not walk through the open door'
+
+
+def _vault_levels(seeds=range(1, 61), depths=(2, 3, 5, 7)):
+    for seed in seeds:
+        for depth in depths:
+            g = Game(seed)
+            g.depth = depth
+            g._gen_level()
+            yield seed, depth, g
+
+
+def test_vaults():
+    from depths.rules import LOCKED, MONSTER_TYPES, monster_stats
+    with_vault = 0
+    total = 0
+    for seed, depth, g in _vault_levels():
+        total += 1
+        keys = [it for it in g.items if it['kind'] == 'key']
+        if not g.vault:
+            assert not keys, 'seed %d: key without a vault' % seed
+            continue
+        with_vault += 1
+        xs = [x for x, _ in g.vault]
+        ys = [y for _, y in g.vault]
+        x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+        ring = [(x, y) for y in range(y0 - 1, y1 + 2) for x in range(x0 - 1, x1 + 2)
+                if (x, y) not in g.vault]
+        gaps = [q for q in ring if g.tiles[q[1]][q[0]] != '#']
+        assert len(gaps) == 1 and g.tiles[gaps[0][1]][gaps[0][0]] == LOCKED, \
+            'seed %d depth %d: vault entrances %s' % (seed, depth, gaps)
+        # the key: exactly one, reachable without passing the locked door
+        reach = g.flood_reachable(through_locked=False)
+        assert len(keys) == 1 and (keys[0]['x'], keys[0]['y']) in reach
+        assert not any(q in reach for q in g.vault), 'vault open without key'
+        loot = [it for it in g.items if (it['x'], it['y']) in g.vault]
+        assert 3 <= len(loot) <= 4
+        assert any(it['kind'] in ('whetstone', 'charm') for it in loot)
+        guards = [m for m in g.monsters if (m['x'], m['y']) in g.vault]
+        assert 2 <= len(guards) <= 3 and all(not m['awake'] for m in guards)
+        for m in guards:
+            assert m['max_hp'] > monster_stats(m['kind'], depth)[0], \
+                'guardian not tougher than usual'
+        assert all(MONSTER_TYPES[m['kind']].get('boss') is None for m in guards)
+    assert 0.15 < with_vault / total < 0.5, \
+        'vault rate %d/%d' % (with_vault, total)
+    for seed in range(1, 21):           # never on depth 1 or a boss depth
+        for depth in (1, 8, 16):
+            g = Game(seed)
+            g.depth = depth
+            g._gen_level()
+            assert not g.vault, 'vault on depth %d' % depth
+
+
+def test_unlock_wakes_guardians_and_key_rules():
+    from depths.rules import LOCKED, OPEN
+    g = next(g for _, _, g in _vault_levels() if g.vault)
+    door = next((x, y) for y in range(len(g.tiles)) for x in range(len(g.tiles[0]))
+                if g.tiles[y][x] == LOCKED)
+    assert g._unlock(*door) is False and g.tiles[door[1]][door[0]] == LOCKED
+    assert 'Find its key' in g.describe(*door) or door not in g.visible
+    key = next(it for it in g.items if it['kind'] == 'key')
+    g.px, g.py = key['x'], key['y']
+    g.check_pickup()
+    assert g.keys == 1 and not any(it['kind'] == 'key' for it in g.items)
+    assert g._unlock(*door) is True and g.tiles[door[1]][door[0]] == OPEN
+    assert g.keys == 0
+    guards = [m for m in g.monsters if (m['x'], m['y']) in g.vault]
+    assert guards and all(m['awake'] for m in guards), 'guardians slept on'
+    g.keys = 1                           # an unused key doesn't carry over
+    g.depth += 1
+    g._gen_level()
+    assert g.keys == 0 and g.msgs[-1][0] == 'Your unused key crumbles to dust.'
+
+
+def test_doors_are_placed_in_one_wide_gaps():
+    from depths.rules import CLOSED, OPEN
+    doors = 0
+    for seed in range(1, 21):
+        g = Game(seed)
+        for y in range(len(g.tiles)):
+            for x in range(len(g.tiles[0])):
+                if g.tiles[y][x] in (CLOSED, OPEN):
+                    doors += 1
+                    walls = [g.tiles[y + dy][x + dx] == '#'
+                             for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+                    assert sum(walls) >= 2, 'door with no walls beside it'
+    assert doors > 20, 'too few doors in 20 levels: %d' % doors

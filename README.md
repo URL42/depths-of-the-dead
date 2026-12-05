@@ -37,6 +37,7 @@ macOS and Linux. Windows has a code path but hasn't been tested.
 | `.` or space | wait a turn |
 | `d` | drink a potion |
 | `t` + direction | throw a dagger |
+| `c` + direction | close an open door |
 | `x` | look around: move a cursor to inspect tiles (no turn) |
 | `m` | map overview: the whole level at half height (no turn) |
 | `o` | options |
@@ -51,6 +52,12 @@ Kill the lich, take the Amulet, and stairs open below. Then press `e` to
 escape, which ends the run with your score multiplied by the amulets you hold,
 or keep going down for the next one. Die with amulets and you keep your
 score, but not the multiplier.
+
+Doors (`+` closed, `'` open) block line of sight: walk into one to open it,
+and close it behind you to break a chase. Rats and slimes can't open doors.
+About one level in three hides a **vault** behind a locked gold door: loot
+inside, and tougher guardians that wake when you open it. Its key (`-`) is
+somewhere else on the same level.
 
 Monsters only notice you if they can see you, and they give up after a few
 turns out of sight, so you can back away from a fight. Sleeping monsters are
@@ -78,6 +85,7 @@ drawn dim. You regain 1 HP every 5 turns.
 | `*` | charm | +2 max HP, permanent |
 | `)` | dagger | carry up to 5; `t` throws one; pick it back up |
 | `?` | map scroll | rare: reveals the layout of the current level |
+| `-` | key | opens this level's vault; crumbles if you leave the level |
 | `"` | amulet | every 8 depths: kill the lich, take it, then escape or go deeper |
 
 ## Options
