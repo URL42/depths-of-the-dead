@@ -1,0 +1,654 @@
+"""Rules: generation, movement, combat, monsters, items, settings."""
+from __future__ import annotations
+
+from helpers import _blank_game, _carve_row
+
+from depths.rules import (
+    AMULET_BONUS,
+    AREA_SCALE,
+    BOSS_EVERY,
+    DEFAULT_SETTINGS,
+    LOSE_TRACK_TURNS,
+    MAX_POTIONS,
+    REGEN_TURNS,
+    SPLIT_MIN_HP,
+    Game,
+    H,
+    W,
+    kinds_at,
+    monster_stats,
+    next_boss_depth,
+    valid_setting,
+)
+from depths.screens import tile_glyph
+
+
+def test_reachability_30_seeds():
+    failures = []
+    for seed in range(1, 31):
+        g = Game(seed)
+        reach = g.flood_reachable()
+        if g.spawn not in reach:
+            failures.append('seed %d: spawn unreachable' % seed)
+        if g.stairs not in reach:
+            failures.append('seed %d: stairs %s unreachable' % (seed, g.stairs))
+        for m in g.monsters:
+            if (m['x'], m['y']) not in reach:
+                failures.append('seed %d: monster %s unreachable'
+                                % (seed, (m['x'], m['y'])))
+        for it in g.items:
+            if (it['x'], it['y']) not in reach:
+                failures.append('seed %d: item %s unreachable'
+                                % (seed, (it['x'], it['y'])))
+        if g.tiles[g.stairs[1]][g.stairs[0]] != '>':
+            failures.append('seed %d: no stairs glyph placed' % seed)
+    assert not failures, 'reachability failed:\n' + '\n'.join(failures[:10])
+    assert g.monsters and g.items, 'generator placed nothing'
+
+
+def test_wall_blocking():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 1, 10
+    g.tiles[3][3] = '#'
+    g.tiles[10][2] = '#'
+    assert g.try_move(1, 0) is False, 'player walked into a wall'
+    assert (g.px, g.py) == (1, 10), 'player position changed into wall'
+
+
+def test_los_and_fov():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 40)
+    g.px, g.py = 1, 10
+    g.compute_fov()
+    assert (1, 10) in g.visible, 'own tile not visible'
+    assert (4, 10) in g.visible, 'nearby floor not visible'
+    g.tiles[10][6] = '#'
+    g.compute_fov()
+    assert (6, 10) in g.visible, 'wall itself should be visible'
+    assert (7, 10) not in g.visible, 'tile behind wall is visible'
+    assert (10, 10) not in g.visible, 'tile behind wall is visible'
+    # remembered layer: tile seen earlier stays in seen after we leave
+    assert (4, 10) in g.seen, 'seen layer not populated'
+    g.px = 1
+    g.tiles[10][6] = '.'
+    g.compute_fov()
+    assert (4, 10) in g.seen and (4, 10) in g.visible
+
+
+def test_combat_xp_and_leveling():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 1, 10
+    m = g._make_monster('orc', 2, 10)
+    m['awake'] = True
+    g.monsters.append(m)
+    hp0, dmg0 = g.hp, g.p_dmg
+    g.try_move(1, 0)
+    assert m['hp'] == m['max_hp'] - dmg0, 'bump attack did wrong damage'
+    assert (g.px, g.py) == (1, 10), 'player moved onto monster without kill'
+    g.monsters_turn()
+    assert g.hp == hp0 - m['dmg'], 'monster did not counterattack'
+    lvl0, dmg_l, hp_l = g.level, g.p_dmg, g.max_hp
+    g.gain_xp(1000)
+    assert g.level > lvl0, 'no level up from 1000 xp'
+    assert g.p_dmg > dmg_l and g.max_hp > hp_l, 'stats did not improve'
+    # kill path grants xp
+    g2 = _blank_game()
+    _carve_row(g2, 10, 1, 20)
+    g2.px, g2.py = 1, 10
+    m2 = g2._make_monster('rat', 2, 10)
+    m2['hp'] = 1
+    g2.monsters.append(m2)
+    g2.try_move(1, 0)
+    assert g2.kills == 1 and g2.xp > 0 and not g2.monsters, 'kill/xp broken'
+
+
+def test_monster_wake_and_flee():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 15, 10
+    m = g._make_monster('rat', 2, 10)   # 13 tiles away, wake is 4
+    g.monsters.append(m)
+    g.monsters_turn()
+    assert not m['awake'] and m['x'] == 2, 'sleeping rat acted'
+    g.px, g.py = 6, 10
+    g.monsters_turn()
+    assert m['awake'], 'rat did not wake when player got close'
+    # wounded rat flees: player adjacent, rat at hp<=3 should run away
+    g2 = _blank_game()
+    _carve_row(g2, 10, 1, 20)
+    g2.px, g2.py = 5, 10
+    r = g2._make_monster('rat', 3, 10)
+    r['hp'] = 2
+    r['awake'] = True
+    g2.monsters.append(r)
+    g2.monsters_turn()
+    assert r['x'] == 2, 'wounded rat did not flee (x=%d)' % r['x']
+    g2.monsters_turn()
+    assert r['x'] == 1, 'wounded rat stopped fleeing (x=%d)' % r['x']
+
+
+def test_monster_one_step_per_turn():
+    # L-shaped corridor: row 10 (x 1..5), column x=5 (y 5..10), row 5 (x 5..10).
+    # The orc steps right into the corner, where its next x-step is a wall.
+    # The old code then took a second step up in the same turn.
+    g = _blank_game()
+    _carve_row(g, 10, 1, 5)
+    _carve_row(g, 5, 5, 10)
+    for y in range(5, 11):
+        g.tiles[y][5] = '.'
+    g.px, g.py = 10, 5
+    m = g._make_monster('rat', 4, 10)   # rats: neither slow nor fast
+    m['awake'] = True
+    # round the corner it can't see you; give it your last known spot
+    m['tx'], m['ty'] = g.px, g.py
+    g.monsters.append(m)
+    g.monsters_turn()
+    # With diagonal moves the single legal step is the diagonal (5, 9).
+    # (The old double-move bug reached the same tile in two straight steps;
+    # the one-step guarantee is now structural in _chase_step.)
+    assert (m['x'], m['y']) == (5, 9), \
+        'monster did not take one diagonal step: %s' % ((m['x'], m['y']),)
+
+
+def test_monster_one_step_walled_diagonal():
+    # Same L-corridor, but the orc starts one tile further left, so its
+    # diagonal (4, 9) is wall. It must take exactly the straight step.
+    g = _blank_game()
+    _carve_row(g, 10, 1, 5)
+    _carve_row(g, 5, 5, 10)
+    for y in range(5, 11):
+        g.tiles[y][5] = '.'
+    g.px, g.py = 10, 5
+    m = g._make_monster('rat', 3, 10)
+    m['awake'] = True
+    # round the corner it can't see you; give it your last known spot
+    m['tx'], m['ty'] = g.px, g.py
+    g.monsters.append(m)
+    g.monsters_turn()
+    assert (m['x'], m['y']) == (4, 10), \
+        'expected one straight step to (4, 10): %s' % ((m['x'], m['y']),)
+
+
+def test_stealth_wake_and_lose_track():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 30)
+    g.tiles[10][5] = '#'                 # wall between player and orc
+    g.px, g.py = 3, 10
+    m = g._make_monster('orc', 7, 10)    # 4 away, wake radius 6
+    g.monsters.append(m)
+    g.monsters_turn()
+    assert not m['awake'], 'orc woke through a wall'
+    g.tiles[10][5] = '.'
+    g.monsters_turn()
+    assert m['awake'], 'orc in plain sight did not wake'
+    assert g.msgs[-1] == ('The orc notices you!', 'warn')
+    assert (m['tx'], m['ty']) == (3, 10)
+    # break line of sight; it walks to the last known spot, then gives up
+    g.tiles[10][5] = '#'
+    g.px, g.py = 1, 10
+    for _ in range(LOSE_TRACK_TURNS):
+        g.monsters_turn()
+        assert m['awake'], 'gave up too early'
+    assert (m['x'], m['y']) == (6, 10), 'did not head for last known spot'
+    g.monsters_turn()
+    assert not m['awake'], 'never lost track of the player'
+
+
+def test_slow_orc():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 1, 10
+    m = g._make_monster('orc', 5, 10)
+    m['awake'] = True
+    g.monsters.append(m)
+    xs = []
+    for _ in range(4):
+        g.monsters_turn()
+        xs.append(m['x'])
+    assert xs == [5, 4, 4, 3], 'slow orc should move every other turn: %s' % xs
+    g.px = 2                      # now adjacent: attacks every turn
+    hp0 = g.hp
+    g.monsters_turn()
+    g.monsters_turn()
+    assert g.hp == hp0 - 2 * m['dmg'], 'slow orc skipped an attack'
+
+
+def test_slime_splits():
+    g = _blank_game()
+    for y in range(8, 13):
+        _carve_row(g, y, 1, 20)
+    g.px, g.py = 5, 10
+    m = g._make_monster('slime', 6, 10)
+    m['hp'] = 10
+    g.monsters.append(m)
+    g.try_move(1, 0)                     # 4 dmg leaves 6: splits 3 + 3
+    assert len(g.monsters) == 2, 'slime did not split'
+    assert sorted(x['hp'] for x in g.monsters) == [3, 3]
+    g.try_move(1, 0)                     # 3 - 4: dies, no split
+    assert len(g.monsters) == 1, 'small slime split or survived'
+    small = g.monsters[0]
+    small['hp'] = SPLIT_MIN_HP + g.p_dmg - 1   # left with 3 after a hit
+    g.px, g.py = small['x'] - 1, small['y']
+    g.try_move(1, 0)
+    assert len(g.monsters) == 1, 'slime under SPLIT_MIN_HP split'
+
+
+def test_archer_shoots_with_line_of_sight():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    a = g._make_monster('archer', 6, 10)  # 4 away, range 5
+    a['awake'] = True
+    g.monsters.append(a)
+    hp0 = g.hp
+    g.monsters_turn()
+    assert g.hp == hp0 - a['dmg'] and a['x'] == 6, 'archer did not shoot'
+    assert g.killer == 'archer'
+    g.tiles[10][4] = '#'                 # block the line
+    g.hp = hp0
+    g.monsters_turn()
+    assert g.hp == hp0, 'archer shot through a wall'
+
+
+def test_shade_hidden_until_adjacent():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    s = g._make_monster('shade', 5, 10)
+    g.monsters.append(s)
+    g.compute_fov()
+    assert not g.can_see_monster(s), 'shade visible at range'
+    assert tile_glyph(g, 5, 10)[0] == '.', 'shade drawn at range'
+    s['x'] = 3
+    assert g.can_see_monster(s) and tile_glyph(g, 3, 10)[0] == 'S'
+    g.try_move(1, 0)                     # hit it
+    s['x'] = 6                           # it slips away, same turn
+    assert g.can_see_monster(s), 'hit shade should show this turn'
+    g.turns += 2
+    assert not g.can_see_monster(s), 'shade stayed revealed'
+
+
+def test_throw_dagger():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    near = g._make_monster('rat', 5, 10)
+    far = g._make_monster('rat', 7, 10)
+    g.monsters += [near, far]
+    d0 = g.daggers
+    assert g.throw(1, 0) is True
+    assert near['hp'] == near['max_hp'] - g.p_dmg, 'dagger missed'
+    assert far['hp'] == far['max_hp'], 'dagger flew past the first monster'
+    assert g.daggers == d0 - 1
+    assert g.item_at(5, 10)['kind'] == 'dagger', 'dagger not on the floor'
+    g.monsters = []
+    g.tiles[10][6] = '#'
+    assert g.throw(1, 0) is True
+    assert g.item_at(5, 10) is not None and g.item_at(6, 10) is None
+    g.tiles[10][3] = '#'                 # wall right next to you
+    n = g.daggers
+    assert g.throw(1, 0) is False and g.daggers == n, 'wasted a throw'
+    g.daggers = 0
+    assert g.throw(-1, 0) is False, 'threw with no daggers'
+    # picking daggers back up refills the pack but scores nothing
+    g.tiles[10][3] = '.'
+    score0 = g.score
+    g.try_move(1, 0)
+    g.try_move(1, 0)
+    g.try_move(1, 0)
+    # both throws ended on (5, 10); both daggers come back, no score
+    assert g.daggers == 2, 'daggers not recovered: %d' % g.daggers
+    assert g.score == score0, 'dagger pickup scored'
+
+
+def test_describe():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    g.seen = set()
+    m = g._make_monster('orc', 4, 10)
+    g.monsters.append(m)
+    g.items.append({'kind': 'charm', 'x': 6, 'y': 10})
+    assert g.describe(30, 3) == 'Unexplored.'
+    g.compute_fov()
+    assert g.describe(2, 10).startswith('You.')
+    assert g.describe(4, 10) == 'An orc, %d/%d HP, hits for %d, asleep.' % (
+        m['hp'], m['max_hp'], m['dmg']), g.describe(4, 10)
+    assert g.describe(6, 10).startswith('A charm')
+    assert g.describe(3, 9) == 'A wall.'
+    g.visible = set()
+    assert g.describe(3, 10) == 'Floor (remembered).'
+
+
+def test_hit_wakes_monster():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    r = g._make_monster('rat', 8, 10)    # 6 away; wake radius 4
+    r['hp'] = 20                         # survive the hit
+    g.monsters.append(r)
+    g.throw(1, 0)
+    assert r['awake'] and (r['tx'], r['ty']) == (2, 10), 'hit did not wake'
+
+
+def test_big_wake_radius_stays_awake():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 30)
+    g.px, g.py = 2, 10
+    lich = g._make_monster('lich', 11, 10)   # 9 away: past FOV, in wake
+    g.monsters.append(lich)
+    notices = 0
+    for _ in range(10):
+        n = len(g.msgs)
+        g.monsters_turn()
+        notices += sum(1 for t, _ in g.msgs[n:] if 'notices' in t)
+        g.msgs = g.msgs[-4:]
+    assert lich['awake'] and notices == 1, 'lich flip-flopped (%d)' % notices
+
+
+def test_archer_range_and_melee():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    a = g._make_monster('archer', 8, 10)     # 6 away, range 5
+    a['awake'], a['tx'], a['ty'] = True, 2, 10
+    g.monsters.append(a)
+    hp0 = g.hp
+    g.monsters_turn()
+    assert g.hp == hp0 and a['x'] == 7, 'archer shot beyond its range'
+    a['x'] = 3                               # adjacent: melee
+    g.monsters_turn()
+    assert g.hp == hp0 - a['dmg'] and g.msgs[-1][0].startswith('The archer hits')
+
+
+def test_amulet_bound_until_lich_dies():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    g.items.append({'kind': 'amulet', 'x': 3, 'y': 10})
+    lich = g._make_monster('lich', 4, 10)
+    g.monsters.append(lich)
+    g.try_move(1, 0)
+    assert g.amulets == 0 and g.item_at(3, 10), 'took the amulet past the lich'
+    lich['hp'] = 1
+    g.try_move(1, 0)                         # kill it while standing on it
+    assert g.amulets == 1, 'killing the lich did not release the amulet'
+
+
+def test_walk_onto_amulet_stays():
+    g = Game(4)
+    g.depth = BOSS_EVERY
+    g._gen_level()
+    g.monsters = [m for m in g.monsters if m['kind'] != 'lich']   # slain
+    a = [it for it in g.items if it['kind'] == 'amulet'][0]
+    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        if g.tiles[a['y'] + dy][a['x'] + dx] == '.':
+            break
+    g.monsters = []
+    g.px, g.py = a['x'] + dx, a['y'] + dy
+    g.try_move(-dx, -dy)                     # walk onto the amulet
+    assert g.depth == BOSS_EVERY and g.amulets == 1, \
+        'walking onto the amulet dropped you a depth (now %d)' % g.depth
+    assert g.tiles[a['y']][a['x']] == '>'
+
+
+def test_two_items_one_tile():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    g.potions = MAX_POTIONS
+    g.items += [{'kind': 'potion', 'x': 3, 'y': 10},
+                {'kind': 'dagger', 'x': 3, 'y': 10}]
+    d0 = g.daggers
+    g.try_move(1, 0)
+    assert g.daggers == d0 + 1, 'dagger under a potion was not picked up'
+    assert g.item_at(3, 10)['kind'] == 'potion'
+    g.tiles[10][5] = '>'
+    g.items.append({'kind': 'dagger', 'x': 5, 'y': 10})
+    g.compute_fov()
+    assert tile_glyph(g, 5, 10)[0] == '>', 'item hid the stairs'
+    assert g.describe(5, 10) == 'A dagger: t throws it (on the stairs).'
+
+
+def test_settings_defaults_and_custom():
+    g = Game(1)
+    assert g.settings == DEFAULT_SETTINGS and not g.custom
+    g = Game(1, {'difficulty': 'insane', 'bogus': 1})   # ignored
+    assert g.settings == DEFAULT_SETTINGS and not g.custom
+    g.set_setting('regen', False)
+    g.set_setting('regen', True)                       # back to default
+    assert g.custom, 'run used a non-default setting but is not marked'
+
+
+def test_fog_off_shows_walls_only():
+    g = Game(3, {'fog': False})
+    assert g.custom
+    assert tile_glyph(g, 0, 0)[0] == '#', 'unseen wall hidden with fog off'
+    dark_floor = [(x, y) for y in range(H) for x in range(W)
+                  if g.tiles[y][x] == '.' and (x, y) not in g.seen]
+    assert dark_floor and all(tile_glyph(g, x, y)[0] == ' '
+                              for x, y in dark_floor), 'unlit floor drawn'
+    far = [m for m in g.monsters if (m['x'], m['y']) not in g.visible]
+    assert far and not any(g.can_see_monster(m) for m in far), \
+        'monster outside your light is visible'
+
+
+def test_difficulty_slow_regen_settings():
+    assert monster_stats('orc', 1, 0.75) == (11, 3)    # 10.5 -> 11, 3.0
+    assert monster_stats('orc', 1, 1.25) == (18, 5)    # 17.5 -> 18, 5.0
+    assert monster_stats('rat', 1, 0.1) == (1, 1), 'stats can hit zero'
+    easy = Game(1, {'difficulty': 'easy', 'slow_orcs': False})
+    o = easy._make_monster('orc', 1, 1)
+    assert (o['max_hp'], o['dmg']) == (11, 3) and not o['slow']
+    g = Game(1, {'regen': False})
+    g.tiles = [['#'] * W for _ in range(H)]
+    g.monsters = []
+    g.hp = 10
+    for _ in range(REGEN_TURNS * 2):
+        g.end_turn()
+    assert g.hp == 10, 'regen happened with regen off'
+
+
+def test_map_scroll():
+    g = Game(5)
+    g.monsters = []
+    g.items = [{'kind': 'scroll', 'x': g.px, 'y': g.py}]
+    sx, sy = g.stairs
+    g.check_pickup()
+    assert (sx, sy) in g.seen, 'scroll did not reveal the stairs'
+    deep_rock = [(x, y) for y in range(1, H - 1) for x in range(1, W - 1)
+                 if all(g.tiles[y + dy][x + dx] == '#'
+                        for dy in (-1, 0, 1) for dx in (-1, 0, 1))]
+    assert deep_rock and not any(t in g.seen for t in deep_rock), \
+        'scroll revealed solid rock'
+
+
+def test_fog_toggle_no_free_reveal():
+    g = Game(3)
+    seen0 = set(g.seen)
+    g.set_setting('fog', False)
+    g.set_setting('fog', True)
+    assert g.seen == seen0, 'toggling fog revealed the map'
+
+
+def test_setting_types_strict():
+    assert valid_setting('fog', False) and not valid_setting('fog', 0)
+    assert not valid_setting('regen', 1)
+    assert Game(1, {'fog': 0}).settings['fog'] is True
+
+
+def test_bigger_levels_scale():
+    rooms = [len(Game(seed).rooms) for seed in range(1, 21)]
+    assert sum(r > 12 for r in rooms) >= 15, 'map not using the space: %s' % rooms
+    g = Game(2)
+    assert len(g.monsters) == min(3 + 1, 9) * AREA_SCALE, len(g.monsters)
+
+
+def test_vampire():
+    assert all('vampire' not in kinds_at(d) for d in range(1, BOSS_EVERY + 1))
+    assert 'vampire' in kinds_at(BOSS_EVERY + 1)
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    v = g._make_monster('vampire', 3, 10)
+    v['awake'] = True
+    g.monsters.append(v)
+    v['hp'] = v['max_hp'] - 1
+    hp0 = g.hp
+    g.monsters_turn()
+    assert g.hp == hp0 - v['dmg'], 'vampire did not bite'
+    assert v['hp'] == v['max_hp'], 'drain should heal, capped at max HP'
+    v['hp'] = 1
+    g.monsters_turn()
+    assert v['hp'] == 1 + v['dmg'] // 2, 'drain should heal half the bite'
+    g.hp = 1                      # a fatal bite: no drain after it
+    v['hp'] = 1
+    g.monsters_turn()
+    assert g.hp <= 0 and v['hp'] == 1, 'drained after a fatal bite'
+
+
+def test_regen():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 5)
+    g.px, g.py = 1, 10
+    g.hp = 10
+    for _ in range(REGEN_TURNS - 1):
+        g.end_turn()
+    assert g.hp == 10, 'regenerated too early'
+    g.end_turn()
+    assert g.hp == 11, 'no regen after %d turns' % REGEN_TURNS
+    g.hp = g.max_hp
+    for _ in range(REGEN_TURNS):
+        g.end_turn()
+    assert g.hp == g.max_hp, 'regen went past max HP'
+
+
+def test_monster_diagonal_attack_and_move():
+    g = _blank_game()
+    for y in range(5, 12):
+        _carve_row(g, y, 1, 20)
+    g.px, g.py = 10, 8
+    m = g._make_monster('orc', 11, 9)
+    m['awake'] = True
+    g.monsters.append(m)
+    hp0 = g.hp
+    g.monsters_turn()
+    assert g.hp == hp0 - m['dmg'], 'diagonal neighbour did not attack'
+    assert (m['x'], m['y']) == (11, 9), 'attacker moved'
+    assert g.killer == 'orc' and (10, 8) in g.flash, 'killer/flash not set'
+    g.monsters.remove(m)
+    m2 = g._make_monster('rat', 13, 11)
+    m2['awake'] = True
+    g.monsters.append(m2)
+    g.monsters_turn()
+    assert (m2['x'], m2['y']) == (12, 10), 'did not step diagonally'
+
+
+def test_levels_have_loops():
+    for seed in range(1, 31):
+        g = Game(seed)
+        n = len(g.rooms)
+        if n >= 3:
+            assert len(g.links) > n - 1, 'seed %d: no extra links' % seed
+
+
+def test_potion_pack():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 1, 10
+    for x in (2, 3, 4, 5):
+        g.items.append({'kind': 'potion', 'x': x, 'y': 10})
+    for _ in range(4):
+        g.try_move(1, 0)
+    assert g.potions == MAX_POTIONS, 'potions not packed'
+    assert g.item_at(5, 10) is not None, 'full pack should leave the potion'
+    g.hp = 5
+    assert g.drink() is True and g.hp > 5, 'drink did not heal'
+    # we're standing on the potion the full pack left: drinking frees a slot
+    assert g.potions == MAX_POTIONS, 'potion underfoot not picked up'
+    assert g.item_at(5, 10) is None
+    g.hp = g.max_hp
+    assert g.drink() is False and g.potions == MAX_POTIONS, \
+        'drank at full health'
+    g.potions = 0
+    hp = g.hp
+    assert g.drink() is False and g.hp == hp, 'drank from an empty pack'
+
+
+def test_boss_depths():
+    for seed in range(1, 31):
+        g = Game(seed)
+        assert not any(it['kind'] == 'amulet' for it in g.items), \
+            'seed %d: amulet rolled as a random item' % seed
+        for depth in (BOSS_EVERY, 2 * BOSS_EVERY):
+            g.depth = depth
+            g._gen_level()
+            assert g.stairs is None and not any('>' in r for r in g.tiles), \
+                'seed %d depth %d: boss depth has stairs' % (seed, depth)
+            amulets = [it for it in g.items if it['kind'] == 'amulet']
+            assert len(amulets) == 1, 'seed %d: %d amulets' % (seed, len(amulets))
+            a = amulets[0]
+            liches = [m for m in g.monsters if m['kind'] == 'lich']
+            assert len(liches) == 1, 'seed %d: no lich' % seed
+            lich = liches[0]
+            assert max(abs(lich['x'] - a['x']), abs(lich['y'] - a['y'])) == 1, \
+                'seed %d: lich not beside the amulet' % seed
+            assert (a['x'], a['y']) in g.flood_reachable(), \
+                'seed %d: amulet unreachable' % seed
+    for depth in (BOSS_EVERY + 1, 2 * BOSS_EVERY - 1):
+        g.depth = depth
+        g._gen_level()
+        assert g.stairs and not any(it['kind'] == 'amulet' for it in g.items), \
+            'depth %d should be a normal level' % depth
+    assert next_boss_depth(1) == next_boss_depth(8) == 8
+    assert next_boss_depth(9) == 16
+
+
+def test_amulet_opens_stairs_and_escape():
+    g = Game(4)
+    g.depth = BOSS_EVERY
+    g._gen_level()
+    g.monsters = [m for m in g.monsters if m['kind'] != 'lich']   # slain
+    a = [it for it in g.items if it['kind'] == 'amulet'][0]
+    assert g.escape() is False and not g.escaped, 'escaped with no amulet'
+    score0 = g.score
+    g.px, g.py = a['x'], a['y']
+    g.check_pickup()
+    assert g.amulets == 1 and not g.escaped, 'amulet ended the run'
+    assert g.score == score0 + 3 + AMULET_BONUS
+    assert g.tiles[a['y']][a['x']] == '>' and g.stairs == (a['x'], a['y'])
+    # step off and back on: down to the next depth
+    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        if g.tiles[a['y'] + dy][a['x'] + dx] == '.':
+            break
+    g.monsters = []
+    g.try_move(dx, dy)
+    g.try_move(-dx, -dy)
+    assert g.depth == BOSS_EVERY + 1 and g.amulets == 1, 'did not go deeper'
+    g.amulets = 2
+    s0 = g.score
+    assert g.escape() and g.escaped and g.score == 2 * s0, 'no multiplier'
+
+
+def test_same_seed_same_map():
+    assert Game(42).tiles == Game(42).tiles, 'seed not deterministic'
+    assert Game(42).tiles != Game(43).tiles, 'seeds give the same map'
+
+
+def test_descend_scales_and_regenerates():
+    g = Game(7)
+    g.monsters = []   # keep monsters from blocking the step onto the stairs
+    sx, sy = g.stairs
+    d0 = g.depth
+    # stand on an open neighbour of the stairs, then step onto them
+    nbrs = [(dx, dy) for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1))
+            if g.tiles[sy + dy][sx + dx] != '#']
+    assert nbrs, 'stairs have no open neighbour'
+    dx, dy = nbrs[0]
+    g.px, g.py = sx + dx, sy + dy
+    assert g.try_move(-dx, -dy), 'could not step onto stairs'
+    assert g.depth == d0 + 1, 'stairs did not descend'
+    reach = g.flood_reachable()
+    assert g.stairs in reach and g.spawn in reach, 'new level malformed'

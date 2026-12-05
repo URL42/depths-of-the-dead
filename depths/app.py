@@ -1,0 +1,215 @@
+"""The main loop: menus, prompts and turn handling that tie rules, screens
+and storage together. `main()` is the entry point.
+"""
+from __future__ import annotations
+
+import argparse
+import random
+import sys
+import time
+
+from .rules import SETTING_CHOICES, VIEW_H, Game, H, W, with_article
+from .screens import (
+    MOVES,
+    OPTIONS,
+    WAIT_KEYS,
+    Terminal,
+    help_pages,
+    options_lines,
+)
+from .storage import load_settings, make_entry, record_run, save_settings
+
+# ----------------------------------------------------------------------------
+# Main game loop
+# ----------------------------------------------------------------------------
+
+# render() draws VIEW_H map rows, a blank, 2 messages, a blank and 2 status
+# lines; its trailing newline leaves the cursor on row VIEW_H + 7. One spare.
+# With fewer rows the terminal scrolls and every home-cursor redraw lands in
+# the wrong place. The help and game-over screens fit in the same space.
+NEED_COLS, NEED_ROWS = W, VIEW_H + 8
+
+
+def terminal_problem():
+    """Return a reason the game can't draw here, or None if it can."""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return 'needs an interactive terminal (stdin/stdout is not a TTY).'
+    import shutil
+    cols, rows = shutil.get_terminal_size()
+    if cols < NEED_COLS or rows < NEED_ROWS:
+        return ('terminal is %dx%d, needs at least %dx%d. Enlarge the window '
+                'or shrink the font (Cmd/Ctrl -).'
+                % (cols, rows, NEED_COLS, NEED_ROWS))
+    return None
+
+
+def play(game, term):
+    """Run turns until the run ends. Returns 'won', 'died' or 'quit'."""
+    while True:
+        term.render(game)
+        if game.escaped:
+            return 'won'
+        if game.hp <= 0:
+            return 'died'
+        key = term.get_key()
+        if key is None:
+            time.sleep(0.03)
+            continue
+        if key == 'q':
+            return 'quit'
+        if key == '?':
+            for page in help_pages(game):
+                term.render_help(page)
+                term.wait_key()
+            sys.stdout.write('\x1b[2J')
+            continue
+        if key == 'x':
+            look_mode(game, term)
+            continue
+        if key == 'm':
+            term.render_overview(game)
+            term.wait_key()
+            continue
+        if key == 'e':
+            escape_prompt(game, term)
+            continue
+        if key == 'o':
+            options_menu(game, term)
+            sys.stdout.write('\x1b[2J')
+            continue
+        acted = False
+        if key == 't':
+            acted = throw_prompt(game, term)
+        elif key in MOVES:
+            acted = game.try_move(*MOVES[key])
+        elif key == 'd':
+            acted = game.drink()
+        elif key in WAIT_KEYS:
+            acted = game.wait()
+        if acted:
+            game.end_turn()
+
+
+def escape_prompt(game, term):
+    """Confirm, then escape. A stray e can't end a run."""
+    if game.amulets == 0:
+        game.escape()   # says you need an amulet
+        return
+    game.say("Escape with %d amulet%s? Score x%d (y/n)"
+             % (game.amulets, '' if game.amulets == 1 else 's', game.amulets),
+             'warn')
+    term.render(game)
+    if term.wait_key() in ('y', 'Y'):
+        game.escape()
+    else:
+        game.say("You stay in the depths.")
+
+
+def throw_prompt(game, term):
+    """Ask for a direction and throw. Returns True if a turn was used."""
+    if game.daggers == 0:
+        game.say("You have no daggers.")
+        return False
+    game.say("Throw which way? Direction key, or any other key to cancel.")
+    term.render(game)
+    k = term.wait_key()
+    if k in MOVES:
+        return game.throw(*MOVES[k])
+    game.say("Never mind.")
+    return False
+
+
+def options_menu(game, term):
+    """Change settings; each change applies now and is saved."""
+    cursor = 0
+    while True:
+        term.render_options(options_lines(game.settings, cursor))
+        k = term.wait_key()
+        if k in ('o', 'q', 'esc'):
+            return
+        if k in ('j', 'down'):
+            cursor = (cursor + 1) % len(OPTIONS)
+        elif k in ('k', 'up'):
+            cursor = (cursor - 1) % len(OPTIONS)
+        elif k in ('h', 'left', 'l', 'right', ' ', '\n', '\r'):
+            key = OPTIONS[cursor][0]
+            choices = SETTING_CHOICES[key]
+            step = -1 if k in ('h', 'left') else 1
+            i = choices.index(game.settings[key])
+            game.set_setting(key, choices[(i + step) % len(choices)])
+            save_settings(game.settings)
+
+
+def look_mode(game, term):
+    """Move a cursor over the map and describe tiles. Uses no turn."""
+    x, y = game.px, game.py
+    while True:
+        term.render(game, look=(x, y))
+        k = term.wait_key()
+        if k in MOVES:
+            dx, dy = MOVES[k]
+            x = min(W - 1, max(0, x + dx))
+            y = min(H - 1, max(0, y + dy))   # the view follows the cursor
+        elif k in ('x', '\n', '\r', 'q', 'esc'):
+            return
+
+
+def game_over(game, term, outcome, seeded):
+    """Record the run, show the summary. Returns True to play again."""
+    if outcome == 'won':
+        cause = 'escaped, %d amulet%s' % (
+            game.amulets, '' if game.amulets == 1 else 's')
+        time.sleep(0.8)
+    elif outcome == 'died':
+        cause = 'killed by ' + with_article(game.killer or 'monster')
+        time.sleep(0.8)   # let the final blow show before the screen changes
+    elif game.score > 0:
+        cause = 'quit'
+    else:
+        return False      # quit before scoring anything: not worth a record
+    entry = make_entry(game, cause, seeded)
+    table, rank, error = record_run(entry)
+    term.drain()
+    term.render_summary(entry, table, rank, error)
+    return term.wait_key(allowed={'r', 'q'}) == 'r'
+
+
+def seed_arg(text):
+    """argparse type: random seeds are 1..999999, and the status line is
+    sized for that, so --seed is held to the same range."""
+    try:
+        n = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError('not a number: %r' % text)
+    if not 1 <= n < 10 ** 6:
+        raise argparse.ArgumentTypeError('seed must be 1 to 999999')
+    return n
+
+
+def main():
+    ap = argparse.ArgumentParser(
+        description='Depths of the Dead, a terminal roguelike.')
+    ap.add_argument('--seed', type=seed_arg, metavar='1-999999',
+                    help='play a specific dungeon (scored as a seeded run)')
+    args = ap.parse_args()
+    problem = terminal_problem()
+    if problem:
+        sys.exit('Depths of the Dead ' + problem)
+
+    seeded = args.seed is not None
+    settings = load_settings()
+    term = Terminal()
+    try:
+        while True:
+            seed = args.seed if seeded else random.randrange(1, 10 ** 6)
+            game = Game(seed, settings)
+            settings = game.settings   # options changed in-game carry over
+            sys.stdout.write('\x1b[?25l\x1b[2J')
+            sys.stdout.flush()
+            outcome = play(game, term)
+            if not game_over(game, term, outcome, seeded):
+                return
+    except KeyboardInterrupt:
+        pass
+    finally:
+        term.close()

@@ -1,0 +1,436 @@
+"""Everything drawn on the terminal: map, status bar, help, overview,
+options and game-over screens, plus raw keyboard input (Terminal).
+"""
+from __future__ import annotations
+
+import os
+import sys
+import time
+
+from .rules import (
+    BOSS_EVERY,
+    DEFAULT_SETTINGS,
+    DIFFICULTY_SCALE,
+    ITEM_TYPES,
+    LOSE_TRACK_TURNS,
+    MAX_DAGGERS,
+    MAX_POTIONS,
+    MONSTER_TYPES,
+    REGEN_TURNS,
+    THROW_RANGE,
+    VIEW_H,
+    H,
+    W,
+    kinds_at,
+    monster_stats,
+    next_boss_depth,
+    potion_heal,
+)
+from .storage import MAX_SCORES
+
+# ----------------------------------------------------------------------------
+# Terminal I/O layer (all curses-free, ANSI only)
+# ----------------------------------------------------------------------------
+
+MOVES = {
+    'h': (-1, 0), 'left': (-1, 0),
+    'j': (0, 1), 'down': (0, 1),
+    'k': (0, -1), 'up': (0, -1),
+    'l': (1, 0), 'right': (1, 0),
+    'y': (-1, -1), 'u': (1, -1),
+    'b': (-1, 1), 'n': (1, 1),
+}
+WAIT_KEYS = {'.', ' ', '5'}
+
+COL_FLOOR_VIS = 243
+COL_FLOOR_MEM = 237
+COL_WALL_VIS = 145
+COL_WALL_MEM = 238
+COL_STAIR_VIS = 226
+COL_STAIR_MEM = 100
+COL_PLAYER = 230
+COL_MON = {'rat': 173, 'orc': 208, 'wraith': 51, 'lich': 135,
+           'slime': 70, 'archer': 179, 'shade': 99, 'vampire': 125}
+COL_ITEM = {'potion': 196, 'whetstone': 250, 'charm': 201, 'amulet': 226,
+            'dagger': 252, 'scroll': 229}
+COL_HP_OK = 71
+COL_HP_LOW = 178
+COL_HP_CRIT = 160
+COL_MSG = {'info': 250, 'hurt': 203, 'kill': 220, 'good': 114, 'warn': 208}
+COL_MON_ASLEEP = 242
+COL_HIGHLIGHT = 220
+
+
+def fg(code):
+    return '\x1b[38;5;%dm' % code
+
+
+def hp_color(hp, max_hp):
+    """Green above half health, yellow above a quarter, red at or below."""
+    if hp * 2 > max_hp:
+        return COL_HP_OK
+    if hp * 4 > max_hp:
+        return COL_HP_LOW
+    return COL_HP_CRIT
+
+
+def camera_top(focus_y):
+    """First map row on screen: the view centred on focus_y, clamped so it
+    never shows rows outside the map."""
+    return max(0, min(H - VIEW_H, focus_y - VIEW_H // 2))
+
+
+def overview_lines(g):
+    """The whole map squeezed into VIEW_H rows, two map rows per line.
+    Shows what tile_glyph would (seen tiles, or walls with fog off), with
+    priority @ > stairs > floor > wall. Pure, so tested."""
+    rank = {'@': 4, '>': 3, '.': 2, '#': 1, ' ': 0}
+    lines = []
+    for sy in range(VIEW_H):
+        row = []
+        for x in range(W):
+            best = ' '
+            for y in (2 * sy, 2 * sy + 1):
+                if y >= H:
+                    continue
+                ch = tile_glyph(g, x, y)[0]
+                ch = ch if ch in rank else '.'   # items/monsters: show floor
+                if (x, y) == (g.px, g.py):
+                    ch = '@'
+                if rank[ch] > rank[best]:
+                    best = ch
+            row.append(best)
+        lines.append(''.join(row))
+    return lines
+
+
+def tile_glyph(g, x, y):
+    """(char, colour) to draw at (x, y). Pure, so the fog rules are tested.
+
+    Never-seen tiles are blank, walls included (fog of war). With fog off,
+    every wall is drawn, so you see the layout, but floor, items and
+    monsters still need your light. Seen-but-not-visible tiles are drawn
+    dim from memory, without monsters or items.
+    """
+    vis = (x, y) in g.visible
+    mem = (x, y) in g.seen
+    if not (vis or mem):
+        if not g.settings['fog'] and g.tiles[y][x] == '#':
+            return '#', COL_WALL_MEM
+        return ' ', 250
+    t = g.tiles[y][x]
+    if t == '#':
+        ch, col = '#', COL_WALL_VIS if vis else COL_WALL_MEM
+    elif t == '>':
+        ch, col = '>', COL_STAIR_VIS if vis else COL_STAIR_MEM
+    else:
+        ch, col = '.', COL_FLOOR_VIS if vis else COL_FLOOR_MEM
+    if vis:
+        it = g.item_at(x, y)
+        if it is not None and t != '>':   # stairs stay visible under items
+            ch, col = ITEM_TYPES[it['kind']], COL_ITEM[it['kind']]
+        m = g.monster_at(x, y)
+        if m is not None and g.can_see_monster(m):
+            ch = m['glyph']
+            col = COL_MON[m['kind']] if m['awake'] else COL_MON_ASLEEP
+        if (x, y) == (g.px, g.py):
+            ch, col = '@', COL_PLAYER
+    return ch, col
+
+
+def help_pages(g):
+    """The ? screens as lists of plain lines, all under W. Pure, so tested."""
+    page1 = [
+        'DEPTHS OF THE DEAD: how to play (1/2)         any key: next',
+        '',
+        'Goal    Depth %d: kill the lich and take its Amulet ("). Then e'
+        % BOSS_EVERY,
+        '        escapes (score x amulets) or go deeper: a lich every %d.'
+        % BOSS_EVERY,
+        'Move    hjkl or arrows, yubn diagonals. Walk into a foe to',
+        '        attack it. Step onto > to go one depth deeper.',
+        'Keys    . wait   d drink   t throw   x look   e escape',
+        '        m map overview   o options   ? help   q quit',
+        '',
+        'You     HP %d/%d   Dmg %d   Level %d   XP %d/%d'
+        % (g.hp, g.max_hp, g.p_dmg, g.level, g.xp, g.xp_next),
+        '        Every hit you land does Dmg damage. Kills give XP.',
+        '        Level up: +4 max HP, +1 Dmg and heals 10 HP.',
+        ('        You regain 1 HP every %d turns.' % REGEN_TURNS
+         if g.settings['regen'] else '        HP regen is off (o: options).'),
+        'Pack    Potions %d/%d, daggers %d/%d (status bar: !%d )%d).'
+        % (g.potions, MAX_POTIONS, g.daggers, MAX_DAGGERS, g.potions,
+           g.daggers),
+        '',
+        'Items   !  potion     goes in your pack; d heals %d HP'
+        % potion_heal(g.max_hp),
+        '        /  whetstone  +1 Dmg, permanent',
+        '        *  charm      +2 max HP, permanent',
+        '        )  dagger     t + direction throws it %d tiles for'
+        % THROW_RANGE,
+        '                      your Dmg; walk over it to pick it up',
+        '        ?  map scroll reveals the layout of this level',
+        '        "  amulet     every %d depths; take it, then e escapes'
+        % BOSS_EVERY,
+        '',
+        'Seed    %d  (replay this dungeon with --seed %d)' % (g.seed, g.seed),
+    ]
+    page2 = [
+        'DEPTHS OF THE DEAD: foes (2/2)               any key: back',
+        '',
+        'Foes    stats at depth %d, %s. They grow 2 HP per depth and'
+        % (g.depth, g.settings['difficulty']),
+        '        1 Dmg every 2 depths. Dim = asleep. They wake if they',
+        '        see you nearby, give up after %d turns out of sight.'
+        % LOSE_TRACK_TURNS,
+        '',
+        '        %s  %-8s %3s  %3s  %s' % (' ', '', 'HP', 'Dmg', ''),
+    ]
+    scale = DIFFICULTY_SCALE[g.settings['difficulty']]
+    for kind, base in MONSTER_TYPES.items():
+        notes = []
+        if base.get('boss'):
+            boss_at = next_boss_depth(g.depth)
+            hp, dmg = monster_stats(kind, boss_at, scale)
+            notes.append('every %d depths; next on %d' % (BOSS_EVERY, boss_at))
+        else:
+            hp, dmg = monster_stats(kind, g.depth, scale)
+            first = next(d for d in range(1, 100) if kind in kinds_at(d))
+            if g.depth < first:
+                notes.append('depth %d+' % first)
+        if base['flee']:
+            notes.append('flees when hurt')
+        if base['fast']:
+            notes.append('sometimes moves twice')
+        if base['slow'] and g.settings['slow_orcs']:
+            notes.append('slow, can be outrun')
+        if base.get('splits'):
+            notes.append('splits when hit')
+        if base.get('ranged'):
+            notes.append('shoots up to %d tiles' % base['ranged'])
+        if base.get('hidden'):
+            notes.append('unseen until adjacent')
+        if base.get('drain'):
+            notes.append('heals half of each bite')
+        page2.append('        %s  %-8s %3d  %3d  %s'
+                     % (base['glyph'], kind, hp, dmg, ', '.join(notes)))
+    in_view = ['%s %d/%d' % (m['kind'], m['hp'], m['max_hp'])
+               for m in g.monsters if g.can_see_monster(m)]
+    page2.append('')
+    page2.append(('In view ' + (', '.join(in_view) or 'no foes'))[:W - 1])
+    return [page1, page2]
+
+
+OPTIONS = [   # (setting key, label, what it does)
+    ('fog', 'Fog of war', 'off: show every wall (the layout)'),
+    ('difficulty', 'Difficulty', 'monster HP and Dmg x0.75/1/1.25'),
+    ('slow_orcs', 'Slow orcs', 'orcs move every other turn'),
+    ('regen', 'HP regen', '1 HP every %d turns' % REGEN_TURNS),
+]
+
+
+def options_lines(settings, cursor):
+    """The options screen as plain lines, all under W. Pure, so tested."""
+    def show(v):
+        return {True: 'on', False: 'off'}.get(v, v)
+    lines = ['DEPTHS OF THE DEAD: options            o, q or Esc: back', '']
+    for i, (key, label, what) in enumerate(OPTIONS):
+        mark = '>' if i == cursor else ' '
+        default = '' if settings[key] == DEFAULT_SETTINGS[key] else '*'
+        lines.append('%s %-11s %-7s %-1s %s'
+                     % (mark, label, show(settings[key]), default, what))
+    lines += [
+        '',
+        'j/k or up/down: choose.  h/l, left/right, space, Enter: change.',
+        '',
+        'Settings are saved for future runs. Difficulty and slow orcs',
+        'apply to monsters from the next depth on. * = not the default;',
+        'a run that uses any non-default setting is marked + in the',
+        'high scores.',
+    ]
+    return lines
+
+
+def status_lines(g):
+    """The two status-bar lines (with colour codes). Pure, so widths are
+    tested at late-game numbers."""
+    bar_len = 12
+    filled = max(0, min(bar_len, g.hp * bar_len // g.max_hp))
+    bar = '#' * filled + '-' * (bar_len - filled)
+    return [
+        ' Depth %d/%d   HP [%s%s\x1b[0m] %d/%d   Dmg %d'
+        % (g.depth, next_boss_depth(g.depth), fg(hp_color(g.hp, g.max_hp)),
+           bar, g.hp,
+           g.max_hp, g.p_dmg),
+        ' Level %d   XP %d/%d   Pack %s!%d %s)%d%s\x1b[0m   Score %d   ? help'
+        % (g.level, g.xp, g.xp_next, fg(COL_ITEM['potion']), g.potions,
+           fg(COL_ITEM['dagger']), g.daggers,
+           ' %s"%d' % (fg(COL_ITEM['amulet']), g.amulets) if g.amulets else '',
+           g.score),
+    ]
+
+
+class Terminal:
+    """Owns every byte written to / read from the terminal."""
+
+    def __init__(self):
+        self.nt = (sys.platform.startswith('win'))
+        if self.nt:
+            self._enable_vt()
+            import msvcrt
+            self.msvcrt = msvcrt
+        else:
+            import termios
+            import tty
+            self.termios = termios
+            self.tty = tty
+            self.fd = sys.stdin.fileno()
+            self.old = termios.tcgetattr(self.fd)
+            tty.setcbreak(self.fd)
+
+    def _enable_vt(self):
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-11)
+        mode = ctypes.c_uint32()
+        kernel32.GetConsoleMode(handle, ctypes.byref(mode))
+        kernel32.SetConsoleMode(handle, mode.value | 0x0004)
+
+    def close(self):
+        if not self.nt:
+            self.termios.tcsetattr(self.fd, self.termios.TCSADRAIN, self.old)
+        sys.stdout.write('\x1b[0m\x1b[?25h\n')
+        sys.stdout.flush()
+
+    def get_key(self):
+        if self.nt:
+            if not self.msvcrt.kbhit():
+                return None
+            ch = self.msvcrt.getwch()
+            if ch in ('\x00', '\xe0'):
+                ch2 = self.msvcrt.getwch()
+                return {'H': 'up', 'P': 'down', 'K': 'left',
+                        'M': 'right'}.get(ch2)
+            return 'esc' if ch == '\x1b' else ch
+        # Read the raw fd, not sys.stdin: sys.stdin's text buffer can hold
+        # bytes that select() can't see, which drops arrow keys and makes
+        # fast keypresses wait until the next key arrives.
+        import select
+        if not select.select([self.fd], [], [], 0.03)[0]:
+            return None
+        ch = os.read(self.fd, 1).decode(errors='ignore')
+        if ch == '\x1b':
+            if select.select([self.fd], [], [], 0.01)[0]:
+                seq = os.read(self.fd, 2).decode(errors='ignore')
+                if seq[:1] == '[':
+                    return {'A': 'up', 'B': 'down', 'C': 'right',
+                            'D': 'left'}.get(seq[1:2])
+                return None
+            return 'esc'   # a bare Esc, nothing following it
+        return ch
+
+    def render(self, g, look=None):
+        """Draw the map, messages and status. With look=(x, y), show the
+        look cursor there and describe the tile instead of the messages."""
+        out = ['\x1b[H']
+        top = camera_top(look[1] if look is not None else g.py)
+        for y in range(top, top + VIEW_H):
+            row = []
+            for x in range(W):
+                ch, col = tile_glyph(g, x, y)
+                if (x, y) == look or (
+                        (x, y) in g.visible and (x, y) in g.flash):  # reverse
+                    row.append('%s\x1b[7m%s\x1b[27m' % (fg(col), ch))
+                else:
+                    row.append('%s%s' % (fg(col), ch))
+            out.append(''.join(row) + '\x1b[0m\n')
+
+        # \x1b[K clears the rest of each line, so a shorter line never shows
+        # leftovers of the longer one drawn there last frame.
+        out.append('\x1b[K\n')
+        if look is not None:
+            msgs = [('Look: direction keys move; x, Enter or Esc exits.', 'info'),
+                    (g.describe(*look), 'good')]
+        else:
+            msgs = ([('', 'info')] * 2 + g.msgs)[-2:]
+        for text, kind in msgs:
+            out.append('%s%s\x1b[0m\x1b[K\n' % (fg(COL_MSG[kind]), text[:W - 1]))
+
+        out.append('\x1b[K\n')
+        for line in status_lines(g):
+            out.append(line + '\x1b[K\n')
+
+        sys.stdout.write(''.join(out) + '\x1b[J')
+        sys.stdout.flush()
+
+    def render_help(self, lines):
+        out = ['\x1b[H\x1b[2J\n']
+        for line in lines:
+            out.append(' ' + line + '\n')
+        sys.stdout.write(''.join(out))
+        sys.stdout.flush()
+
+    def render_overview(self, g):
+        out = ['\x1b[H']
+        for line in overview_lines(g):
+            out.append(line.replace('@', fg(COL_PLAYER) + '@\x1b[0m')
+                       + '\x1b[K\n')
+        out.append('\x1b[K\n%sOverview of depth %d: the whole map, half height.'
+                   '\x1b[0m\x1b[K\nAny key returns.\x1b[K\n'
+                   % (fg(COL_MSG['info']), g.depth))
+        sys.stdout.write(''.join(out) + '\x1b[J')
+        sys.stdout.flush()
+
+    def render_options(self, lines):
+        self.render_help(lines)
+
+    def render_summary(self, entry, table, rank, error):
+        """Game-over screen: this run, then the top-10 table."""
+        out = ['\x1b[H\x1b[2J\n']
+        if entry['cause'] == 'quit':
+            col = COL_MSG['info']
+        elif entry['cause'].startswith('escaped'):
+            col = COL_HIGHLIGHT
+        else:
+            col = COL_MSG['hurt']
+        out.append('  %sDEPTHS OF THE DEAD: %s on depth %d\x1b[0m\n\n'
+                   % (fg(col), entry['cause'], entry['depth']))
+        marks = ('*' if entry['seeded'] else '') + \
+            ('+' if entry.get('custom') else '')
+        out.append('  Score %d   Level %d   Kills %d   Seed %d %s\n\n'
+                   % (entry['score'], entry['level'], entry['kills'],
+                      entry['seed'], marks))
+        out.append('  Best runs\n')
+        fmt = '  %2s  %5s  %5s  %3s  %-18s  %s'
+        out.append(fmt % ('#', 'Score', 'Depth', 'Lvl', 'Cause', 'Date') + '\n')
+        for i, e in enumerate(table):
+            line = fmt % (i + 1, e['score'], e['depth'], e['level'],
+                          str(e.get('cause', ''))[:18], e.get('date', ''))
+            marks = ('*' if e.get('seeded') else '') + \
+                ('+' if e.get('custom') else '')
+            if marks:
+                line += ' ' + marks
+            if i == rank:   # mark with '>' in the margin; keeps it 64 wide
+                line = fg(COL_HIGHLIGHT) + '>' + line[1:] + '\x1b[0m'
+            out.append(line + '\n')
+        if rank is None:
+            out.append("  This run didn't make the top %d.\n" % MAX_SCORES)
+        if error:
+            out.append('  Could not save scores: %s\n' % error[:48])
+        out.append('\n  * seeded  + custom settings    r  play again   q  quit\n')
+        sys.stdout.write(''.join(out))
+        sys.stdout.flush()
+
+    def drain(self):
+        """Discard keys still queued, e.g. moves mashed as you died."""
+        while self.get_key() is not None:
+            pass
+
+    def wait_key(self, allowed=None):
+        """Block until a key (one of `allowed`, if given) is pressed."""
+        while True:
+            k = self.get_key()
+            if k is None:
+                time.sleep(0.03)
+            elif allowed is None or k in allowed:
+                return k

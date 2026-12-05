@@ -1,0 +1,112 @@
+"""Screens: glyphs, camera, overview, help, status and options fit 64x30."""
+from __future__ import annotations
+
+from helpers import _blank_game, _carve_row
+
+from depths.app import NEED_ROWS
+from depths.rules import (
+    DEFAULT_SETTINGS,
+    MAX_DAGGERS,
+    MAX_POTIONS,
+    VIEW_H,
+    Game,
+    H,
+    W,
+)
+from depths.screens import (
+    COL_HP_CRIT,
+    COL_HP_LOW,
+    COL_HP_OK,
+    OPTIONS,
+    camera_top,
+    help_pages,
+    hp_color,
+    options_lines,
+    overview_lines,
+    status_lines,
+    tile_glyph,
+)
+
+
+def test_fog_of_war():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 5)
+    g.px, g.py = 1, 10
+    g.seen, g.visible = set(), set()
+    assert tile_glyph(g, 30, 3)[0] == ' ', 'unseen wall was drawn'
+    g.compute_fov()
+    assert tile_glyph(g, 3, 9)[0] == '#', 'visible wall not drawn'
+    assert tile_glyph(g, 1, 10)[0] == '@'
+    g.items.append({'kind': 'potion', 'x': 4, 'y': 10})
+    g.visible = set()   # walked away: remembered, but items hidden
+    assert tile_glyph(g, 4, 10)[0] == '.', 'remembered tile showed an item'
+
+
+def test_options_screen_fits():
+    for cursor in range(len(OPTIONS)):
+        st = dict(DEFAULT_SETTINGS, difficulty='normal', fog=False)
+        lines = options_lines(st, cursor)
+        assert len(lines) + 1 <= NEED_ROWS
+        for line in lines:
+            assert len(line) + 1 <= W, 'options line too wide: %r' % line
+
+
+def test_camera_top():
+    assert camera_top(0) == 0 and camera_top(5) == 0, 'top not clamped'
+    assert camera_top(H - 1) == H - VIEW_H, 'bottom not clamped'
+    mid = H // 2
+    top = camera_top(mid)
+    assert top <= mid < top + VIEW_H and top == mid - VIEW_H // 2
+    for y in range(H):
+        t = camera_top(y)
+        assert 0 <= t and t + VIEW_H <= H and t <= y < t + VIEW_H
+
+
+def test_overview():
+    g = Game(6)
+    lines = overview_lines(g)
+    assert len(lines) == VIEW_H and all(len(row) <= W for row in lines)
+    assert sum(row.count('@') for row in lines) == 1, 'player not shown once'
+    assert lines[g.py // 2][g.px] == '@'
+    blank_rows = 0
+    for sy, line in enumerate(lines):
+        if not any((x, y) in g.seen for x in range(W) for y in (2 * sy, 2 * sy + 1)):
+            assert line.strip() == '', 'unexplored rows drawn: %r' % line
+            blank_rows += 1
+    assert blank_rows, 'test needs some unexplored rows'
+    g2 = Game(6, {'fog': False})
+    assert sum(row.count('#') for row in overview_lines(g2)) > \
+        sum(row.count('#') for row in lines), 'fog off overview shows no walls'
+
+
+def test_hp_color():
+    assert hp_color(24, 24) == COL_HP_OK
+    assert hp_color(13, 24) == COL_HP_OK
+    assert hp_color(12, 24) == COL_HP_LOW
+    assert hp_color(6, 24) == COL_HP_CRIT
+    assert hp_color(-3, 24) == COL_HP_CRIT
+
+
+def test_help_fits_screen():
+    for depth in (1, 3, 9):
+        g = Game(depth)
+        g.depth = depth
+        g.monsters = [g._make_monster('wraith', 1, 1) for _ in range(9)]
+        g.visible = {(1, 1)}
+        for lines in help_pages(g):
+            assert len(lines) + 1 <= NEED_ROWS, \
+                'help page too tall: %d' % len(lines)
+            for line in lines:
+                # render_help indents each line by one space
+                assert len(line) + 1 <= W, 'help line too wide: %r' % line
+
+
+def test_status_fits_late_game():
+    import re
+    g = Game(1)
+    g.depth, g.hp, g.max_hp, g.p_dmg = 23, 120, 120, 20
+    g.level, g.xp, g.xp_next, g.score = 12, 300, 360, 99999
+    g.potions, g.daggers, g.amulets = MAX_POTIONS, MAX_DAGGERS, 3
+    for line in status_lines(g):
+        plain = re.sub(r'\x1b\[[0-9;]*m', '', line)
+        assert len(plain) <= W, 'status too wide (%d): %r' % (len(plain), plain)

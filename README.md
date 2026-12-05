@@ -23,10 +23,9 @@ You hit the rat for 4 (2/6 left).
 ```sh
 python3 game.py              # new random dungeon
 python3 game.py --seed 4242  # replay a specific dungeon
-python3 game.py --test       # run the self-tests (no terminal needed)
 ```
 
-Needs Python 3 and a terminal of at least 64×30 with 256 colours. Works on
+Needs Python 3.9+ (standard library only) and a terminal of at least 64×30 with 256 colours. Works on
 macOS and Linux. Windows has a code path but hasn't been tested.
 
 ## Controls
@@ -104,6 +103,18 @@ to play again. Scores are saved to `~/.depths_scores.json`. Runs started with `-
 
 ## Code layout
 
-All game rules live in the `Game` class, which does no terminal I/O, so the
-rules can be tested without a terminal. Drawing and keyboard input are in
-`Terminal`. High-score file handling is separate from both.
+| Path | What's in it |
+| --- | --- |
+| `game.py` | entry point |
+| `depths/rules.py` | the game rules: generation, monsters, combat, FOV. No I/O, so it's easy to test |
+| `depths/screens.py` | drawing and keyboard input |
+| `depths/storage.py` | the score and settings files |
+| `depths/app.py` | the main loop, menus and prompts |
+| `tests/` | pytest tests |
+
+Run the tests with [uv](https://docs.astral.sh/uv/):
+
+```sh
+uv run pytest
+uv run ruff check .
+```
