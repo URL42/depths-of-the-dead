@@ -654,7 +654,7 @@ class Game:
         self.items.remove(it)
         if it['kind'] == 'key':
             self.keys += 1
-            self.say("You pick up a key. It must open a vault on this level.",
+            self.say("You pick up a key. It opens a locked door on this level.",
                      'good')
             return
         if it['kind'] == 'dagger':   # no score: thrown daggers come back
@@ -777,7 +777,7 @@ class Game:
                     'charm': "A charm: +2 max HP, permanent.",
                     'dagger': "A dagger: t throws it.",
                     'scroll': "A map scroll: reveals this level.",
-                    'key': "A key: opens this level's vault.",
+                    'key': "A key: opens a locked door on this level.",
                     'amulet': "The Amulet! Take it, then e escapes or go deeper.",
                 }[it['kind']][:-1] + on + '.'
         t = self.tiles[y][x]
@@ -1188,7 +1188,7 @@ class Game:
         self.compute_fov()
 
 
-SAVE_VERSION = 1
+SAVE_VERSION = 2   # 2: locked rooms (lock_doors/locked_areas); 1 won't load
 
 
 def _encode(v):

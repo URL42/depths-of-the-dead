@@ -516,6 +516,7 @@ class Terminal:
     def __init__(self):
         self.nt = (sys.platform.startswith('win'))
         self.cam_top = None   # the view's top row; kept between frames
+        self.cam_level = None  # (game, depth) the view belongs to
         if self.nt:
             self._enable_vt()
             import msvcrt
@@ -574,6 +575,9 @@ class Terminal:
         """Draw the map, messages and status. With look=(x, y), show the
         look cursor there and describe the tile instead of the messages."""
         out = ['\x1b[H']
+        if self.cam_level != (id(g), g.depth):   # new level, run or save:
+            self.cam_top = None                  # start centred on you
+            self.cam_level = (id(g), g.depth)
         top = camera_top(look[1] if look is not None else g.py, self.cam_top)
         self.cam_top = top
         aimed = aim_tiles(g)

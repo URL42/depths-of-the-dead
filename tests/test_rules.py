@@ -1185,3 +1185,16 @@ def test_locks_survive_a_save():
     g = next(g for _, _, g in _vault_levels(range(1, 100)) if g.lock_doors)
     g2 = game_from_dict(json.loads(json.dumps(game_to_dict(g))))
     assert g2.lock_doors == g.lock_doors and g2.locked_areas == g.locked_areas
+
+
+def test_key_texts_are_not_just_for_vaults():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 10)
+    g.px, g.py = 2, 10
+    g.items.append({'kind': 'key', 'x': 4, 'y': 10})
+    g.compute_fov()
+    assert g.describe(4, 10) == 'A key: opens a locked door on this level.'
+    g.try_move(1, 0)
+    g.try_move(1, 0)
+    assert g.keys == 1 and 'locked door' in g.msgs[-1][0]
+    assert not any('vault' in text for text, _ in g.msgs)

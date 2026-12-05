@@ -241,3 +241,22 @@ def test_camera_dead_zone():
     for y in range(H):                         # focus always on screen
         t = camera_top(y, 5)
         assert t <= y < t + VIEW_H
+
+
+def test_camera_recentres_on_a_new_level(capsys):
+    from depths.rules import Game
+    from depths.screens import Terminal
+    t = Terminal.__new__(Terminal)       # no tty needed for render()
+    t.cam_top, t.cam_level = None, None
+    g = Game(3)
+    g.py = 30
+    Terminal.render(t, g)
+    first = t.cam_top
+    g.py = first + VIEW_H // 2           # still inside the dead zone
+    Terminal.render(t, g)
+    assert t.cam_top == first, 'view moved inside the dead zone'
+    g.depth += 1                         # a new level: centre on the player
+    g.py = 5
+    Terminal.render(t, g)
+    assert t.cam_top == 0 and t.cam_level == (id(g), g.depth)
+    capsys.readouterr()

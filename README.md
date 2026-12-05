@@ -134,7 +134,8 @@ Press `q` during a run, then `s`, and pick one of three slots to save and quit.
 **Continue** on the title screen lists the slots. Loading a save uses it up,
 and dying never leaves one behind: it's still permadeath, so you can't reload
 after a bad fight. Saves live in `~/.depths_saves/`. A saved run isn't
-scored until it really ends.
+scored until it really ends. Saves from before locked rooms were added
+(December 2026) show as "from another version" and can't be loaded.
 
 ## The narrator: MAUSOLEUM.EXE (optional)
 
