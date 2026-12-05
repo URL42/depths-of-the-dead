@@ -67,10 +67,15 @@ or keep going down for the next one. Die with amulets and you keep your
 score, but not the multiplier.
 
 Doors (`+` closed, `'` open) block line of sight: walk into one to open it,
-and close it behind you to break a chase. Rats and slimes can't open doors.
-About one level in three hides a **vault** behind a locked gold door: loot
-inside, and tougher guardians that wake when you open it. Its key (`-`) is
-somewhere else on the same level.
+and close it behind you to break a chase. A room either has a door on every
+way in, or none, so closing its doors really seals it. Rats and slimes can't
+open doors.
+
+Some rooms are **locked** (gold `+`), with a little loot inside, and about one
+level in three hides a **vault**: loot plus tougher guardians that wake when
+you open it. Each locked area has a key (`-`) somewhere on the same level,
+reachable without another key. Any key fits any lock on its level, and one
+key opens every door of a room. Locks never cut you off from the stairs.
 
 Monsters only notice you if they can see you, and they give up after a few
 turns out of sight, so you can back away from a fight. Sleeping monsters are
@@ -98,7 +103,7 @@ drawn dim. You regain 1 HP every 5 turns.
 | `*` | charm | +2 max HP, permanent |
 | `)` | dagger | carry up to 5; `t` throws one; pick it back up |
 | `?` | map scroll | rare: reveals the layout of the current level |
-| `-` | key | opens this level's vault; crumbles if you leave the level |
+| `-` | key | opens one locked room or vault on this level; crumbles if you leave |
 | `"` | amulet | every 8 depths: kill the lich, take it, then escape or go deeper |
 
 ## Options

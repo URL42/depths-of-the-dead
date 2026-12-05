@@ -774,8 +774,10 @@ def test_vaults():
     for seed, depth, g in _vault_levels():
         total += 1
         keys = [it for it in g.items if it['kind'] == 'key']
+        assert len(keys) == len(g.locked_areas), \
+            'seed %d: %d keys for %d locked areas' % (seed, len(keys),
+                                                      len(g.locked_areas))
         if not g.vault:
-            assert not keys, 'seed %d: key without a vault' % seed
             continue
         with_vault += 1
         xs = [x for x, _ in g.vault]
@@ -786,9 +788,9 @@ def test_vaults():
         gaps = [q for q in ring if g.tiles[q[1]][q[0]] != '#']
         assert len(gaps) == 1 and g.tiles[gaps[0][1]][gaps[0][0]] == LOCKED, \
             'seed %d depth %d: vault entrances %s' % (seed, depth, gaps)
-        # the key: exactly one, reachable without passing the locked door
+        # every key is reachable without passing any locked door
         reach = g.flood_reachable(through_locked=False)
-        assert len(keys) == 1 and (keys[0]['x'], keys[0]['y']) in reach
+        assert all((k['x'], k['y']) in reach for k in keys)
         assert not any(q in reach for q in g.vault), 'vault open without key'
         loot = [it for it in g.items if (it['x'], it['y']) in g.vault]
         assert 3 <= len(loot) <= 4
@@ -812,16 +814,16 @@ def test_vaults():
 def test_unlock_wakes_guardians_and_key_rules():
     from depths.rules import LOCKED, OPEN
     g = next(g for _, _, g in _vault_levels() if g.vault)
-    door = next((x, y) for y in range(len(g.tiles)) for x in range(len(g.tiles[0]))
-                if g.tiles[y][x] == LOCKED)
+    door = next(d for d, i in g.lock_doors if g.locked_areas[i] & g.vault)
     assert g._unlock(*door) is False and g.tiles[door[1]][door[0]] == LOCKED
     g.visible.add(door)
     g.seen.add(door)
-    assert 'Find its key' in g.describe(*door)
+    g.keys = 0
+    assert 'Find a key' in g.describe(*door)
     key = next(it for it in g.items if it['kind'] == 'key')
     g.px, g.py = key['x'], key['y']
     g.check_pickup()
-    assert g.keys == 1 and not any(it['kind'] == 'key' for it in g.items)
+    assert g.keys == 1 and key not in g.items, 'key not picked up'
     assert g._unlock(*door) is True and g.tiles[door[1]][door[0]] == OPEN
     assert g.keys == 0
     guards = [m for m in g.monsters if (m['x'], m['y']) in g.vault]
@@ -873,7 +875,7 @@ def test_event_log():
 
 
 def test_log_hooks_fire_from_real_actions():
-    from depths.rules import BOSS_EVERY, LOCKED
+    from depths.rules import BOSS_EVERY
     g = Game(3)
     g.gain_xp(g.xp_next)
     assert g.log[-1]['what'] == 'level'
@@ -886,8 +888,7 @@ def test_log_hooks_fire_from_real_actions():
     g.try_move(-dx, -dy)
     assert g.log[-1]['what'] == 'depth' and g.log[-1]['depth'] == 2
     g = next(g for _, _, g in _vault_levels() if g.vault)
-    door = next((x, y) for y in range(len(g.tiles))
-                for x in range(len(g.tiles[0])) if g.tiles[y][x] == LOCKED)
+    door = next(d for d, i in g.lock_doors if g.locked_areas[i] & g.vault)
     g.keys = 1
     g._unlock(*door)
     assert g.log[-1]['what'] == 'vault'
@@ -1096,3 +1097,91 @@ def test_bad_saves_are_rejected():
                 partial):
         with pytest.raises(ValueError):
             game_from_dict(bad)
+
+
+# ---- doors seal rooms; locked side rooms --------------------------------
+
+def test_doored_rooms_are_sealed():
+    # Every door belongs to at least one room whose every way in is a door,
+    # so no door can simply be walked around.
+    from depths.rules import CLOSED, LOCKED, OPEN
+    doors = (CLOSED, OPEN, LOCKED)
+    sealed_total = 0
+    for seed, depth, g in _vault_levels(range(1, 121)):
+        rows, cols = len(g.tiles), len(g.tiles[0])
+        sealed_rings = []
+        for x, y, w, h in g.rooms:
+            ring = {(xx, yy) for yy in range(y - 1, y + h + 1)
+                    for xx in range(x - 1, x + w + 1)
+                    if not (x <= xx < x + w and y <= yy < y + h)
+                    and 0 <= xx < cols and 0 <= yy < rows}
+            ways_in = [q for q in ring if g.tiles[q[1]][q[0]] != '#']
+            if ways_in and all(g.tiles[q[1]][q[0]] in doors for q in ways_in):
+                sealed_rings.append(ring)
+        sealed_total += len(sealed_rings)
+        vault_door = {d for d, i in g.lock_doors if g.locked_areas[i] & g.vault}
+        for yy in range(rows):
+            for xx in range(cols):
+                if g.tiles[yy][xx] in doors and (xx, yy) not in vault_door:
+                    assert any((xx, yy) in ring for ring in sealed_rings), \
+                        'seed %d: door at %s can be walked around' % (seed, (xx, yy))
+    assert sealed_total > 100, 'too few sealed rooms: %d' % sealed_total
+
+
+def test_locked_rooms_never_cut_off_the_level():
+    from depths.rules import LOCKED
+    seen_locked_room = 0
+    for seed, depth, g in _vault_levels(range(1, 201)):
+        reach = g.flood_reachable(through_locked=False)
+        behind = set().union(*g.locked_areas)
+        outside = {(x, y) for y in range(len(g.tiles))
+                   for x in range(len(g.tiles[0]))
+                   if g.tiles[y][x] not in ('#', LOCKED) and (x, y) not in behind}
+        assert outside <= reach, 'seed %d: a lock cut part of the level off' % seed
+        assert g.stairs in reach
+        keys = [(k['x'], k['y']) for k in g.items if k['kind'] == 'key']
+        assert len(keys) == len(g.locked_areas) and set(keys) <= reach
+        for i, area in enumerate(g.locked_areas):
+            doors = [d for d, a in g.lock_doors if a == i]
+            assert doors and all(g.tiles[y][x] == LOCKED for x, y in doors)
+            assert not (area & reach), 'seed %d: locked area reachable' % seed
+            if not (area & g.vault):
+                seen_locked_room += 1
+                loot = [it for it in g.items if (it['x'], it['y']) in area]
+                assert 1 <= len(loot) <= 2
+                assert not any((m['x'], m['y']) in area for m in g.monsters), \
+                    'random monster spawned inside a locked room'
+                x0 = min(x for x, _ in area)
+                y0 = min(y for _, y in area)
+                assert (x0, y0) != g.rooms[0][:2], 'spawn room locked'
+    assert seen_locked_room > 50
+
+
+def test_one_key_unlocks_every_door_of_a_room():
+    from depths.rules import CLOSED, LOCKED, OPEN
+    g = next(g for _, _, g in _vault_levels(range(1, 400))
+             if any(sum(1 for _, a in g.lock_doors if a == i) >= 2
+                    and not (area & g.vault)
+                    for i, area in enumerate(g.locked_areas)))
+    i = next(i for i, area in enumerate(g.locked_areas)
+             if not (area & g.vault)
+             and sum(1 for _, a in g.lock_doors if a == i) >= 2)
+    doors = [d for d, a in g.lock_doors if a == i]
+    g.keys = 1
+    assert g._unlock(*doors[0]) is True and g.keys == 0
+    assert g.tiles[doors[0][1]][doors[0][0]] == OPEN
+    assert all(g.tiles[y][x] == CLOSED for x, y in doors[1:]), \
+        'other doors of the room stayed locked'
+    assert not any(a == i for _, a in g.lock_doors)
+    other = [d for d, a in g.lock_doors]
+    assert all(g.tiles[y][x] == LOCKED for x, y in other), 'unlocked too much'
+    assert 'clicks open' in g.msgs[-1][0]
+
+
+def test_locks_survive_a_save():
+    import json
+
+    from depths.rules import game_from_dict, game_to_dict
+    g = next(g for _, _, g in _vault_levels(range(1, 100)) if g.lock_doors)
+    g2 = game_from_dict(json.loads(json.dumps(game_to_dict(g))))
+    assert g2.lock_doors == g.lock_doors and g2.locked_areas == g.locked_areas

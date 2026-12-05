@@ -212,7 +212,7 @@ def help_pages(g):
         % THROW_RANGE,
         '                      your Dmg; walk over it to pick it up',
         '        ?  map scroll reveals the layout of this level',
-        "        -  key        unlocks this level's vault door (gold +)",
+        "        -  key        opens one locked area (gold +) this level",
         '        "  amulet     every %d depths; take it, then e escapes'
         % BOSS_EVERY,
         '',

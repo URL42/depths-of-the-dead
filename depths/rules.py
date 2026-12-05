@@ -24,7 +24,9 @@ SPLIT_MIN_HP = 4       # slimes left with less than this don't split
 START_DAGGERS = 2
 MAX_DAGGERS = 5
 THROW_RANGE = 6
-DOOR_CHANCE = 0.35     # chance a 1-wide room entrance gets a door
+ROOM_DOOR_CHANCE = 0.5 # chance a sealable room gets doors on every entrance
+LOCKED_ROOM_CHANCE = 0.35  # chance a doored side room is locked (key needed)
+MAX_LOCKED_ROOMS = 2
 VAULT_CHANCE = 0.4     # rolled per level (depth 2+, not a boss depth);
                        # some carves fail, so about 1 level in 3 has one
 GUARDIAN_HP = 1.5      # vault guardians have this much more HP than usual
@@ -209,6 +211,8 @@ class Game:
         self.potions = c['potions']
         self.keys = 0
         self.vault = set()   # floor tiles of this level's vault, if any
+        self.locked_areas = []   # tile sets behind locked doors (vault too)
+        self.lock_doors = []     # (door (x, y), index into locked_areas)
         self.daggers = c['daggers']
         self.turns = 0       # player turns taken; drives HP regen
         self.log = []        # notable events, for the run recap (plain data)
@@ -277,10 +281,11 @@ class Game:
             self.links.append((a, b))
 
         self.vault = set()
+        self.locked_areas, self.lock_doors = [], []
         if (self.depth >= 2 and not is_boss_depth(self.depth)
                 and rng.random() < VAULT_CHANCE):
             self._carve_vault()
-        self._place_doors(rooms)
+        doored = self._place_doors(rooms)
 
         sx, sy, sw, sh = rooms[0]
         self.spawn = (sx + sw // 2, sy + sh // 2)
@@ -305,12 +310,16 @@ class Game:
                     break
         if self.vault:
             self._stock_vault(occupied)
+        self._lock_side_rooms(
+            [d for d in doored if d[0] not in (rooms[0], rooms[-1])], occupied)
+        self._place_keys(occupied)
+        locked_tiles = set().union(*self.locked_areas)
 
         n_mon = min(3 + self.depth, 9) * AREA_SCALE
         n_items = self.rng.randint(3 * AREA_SCALE, 5 * AREA_SCALE)
         floor_tiles = [(x, y) for y in range(H) for x in range(W)
                        if self.tiles[y][x] == '.' and (x, y) not in occupied
-                       and (x, y) not in self.vault]
+                       and (x, y) not in locked_tiles]
 
         placed = 0
         tries = 0
@@ -375,30 +384,99 @@ class Game:
             self.tiles[gaps[0][1]][gaps[0][0]] = LOCKED
             self.vault = {(xx, yy) for yy in range(y, y + h)
                           for xx in range(x, x + w)}
+            self.locked_areas.append(set(self.vault))
+            self.lock_doors.append((gaps[0], len(self.locked_areas) - 1))
             return
 
+    def _room_entrances(self, room):
+        """Every tile you can walk into this room from, or None if the room
+        can't be sealed with doors: an open corner (a diagonal way in) or an
+        entrance wider than one tile."""
+        x, y, w, h = room
+        for cx, cy in ((x - 1, y - 1), (x + w, y - 1),
+                       (x - 1, y + h), (x + w, y + h)):
+            if 0 <= cx < W and 0 <= cy < H and self.tiles[cy][cx] != '#':
+                return None
+        edges = ([(xx, y - 1, 1, 0) for xx in range(x, x + w)]
+                 + [(xx, y + h, 1, 0) for xx in range(x, x + w)]
+                 + [(x - 1, yy, 0, 1) for yy in range(y, y + h)]
+                 + [(x + w, yy, 0, 1) for yy in range(y, y + h)])
+        entrances = []
+        for ex, ey, ax, ay in edges:
+            if not (0 < ex < W - 1 and 0 < ey < H - 1):
+                continue
+            t = self.tiles[ey][ex]
+            if t == '#':
+                continue
+            if t != '.' or self.tiles[ey - ay][ex - ax] != '#' or \
+                    self.tiles[ey + ay][ex + ax] != '#':
+                return None              # a wide gap: can't be closed off
+            entrances.append((ex, ey))
+        return entrances
+
     def _place_doors(self, rooms):
-        """Doors (mostly closed) in 1-wide gaps where a corridor meets a
-        room: walls on both sides along the room's edge."""
+        """All or nothing: a room gets a door on every entrance, or none, so
+        closing its doors really seals it. Returns [(room, doors)]."""
         rng = self.rng
-        for (x, y, w, h) in rooms:
-            edges = ([(xx, y - 1, 1, 0) for xx in range(x, x + w)]
-                     + [(xx, y + h, 1, 0) for xx in range(x, x + w)]
-                     + [(x - 1, yy, 0, 1) for yy in range(y, y + h)]
-                     + [(x + w, yy, 0, 1) for yy in range(y, y + h)])
-            for ex, ey, ax, ay in edges:
-                if not (0 < ex < W - 1 and 0 < ey < H - 1):
-                    continue
-                if self.tiles[ey][ex] != '.':
-                    continue
-                if (self.tiles[ey - ay][ex - ax] == '#'
-                        and self.tiles[ey + ay][ex + ax] == '#'
-                        and rng.random() < DOOR_CHANCE):
-                    self.tiles[ey][ex] = CLOSED if rng.random() < 0.7 else OPEN
+        doored = []
+        for room in rooms:
+            entrances = self._room_entrances(room)
+            if not entrances or rng.random() >= ROOM_DOOR_CHANCE:
+                continue
+            for ex, ey in entrances:
+                self.tiles[ey][ex] = CLOSED if rng.random() < 0.7 else OPEN
+            doored.append((room, entrances))
+        return doored
+
+    def _lock_side_rooms(self, doored, occupied):
+        """Lock up to MAX_LOCKED_ROOMS doored rooms, each holding 1-2 items,
+        but only if everything outside them stays reachable without a key."""
+        rng = self.rng
+        candidates = list(doored)
+        rng.shuffle(candidates)
+        locked = 0
+        for (x, y, w, h), doors in candidates:
+            if locked >= MAX_LOCKED_ROOMS or rng.random() >= LOCKED_ROOM_CHANCE:
+                continue
+            inside = {(xx, yy) for yy in range(y, y + h) for xx in range(x, x + w)}
+            if inside & occupied:
+                continue
+            before = {d: self.tiles[d[1]][d[0]] for d in doors}
+            for dx, dy in doors:
+                self.tiles[dy][dx] = LOCKED
+            reach = self.flood_reachable(through_locked=False)
+            behind_locks = set().union(inside, *self.locked_areas)
+            outside = {(xx, yy) for yy in range(H) for xx in range(W)
+                       if self.tiles[yy][xx] not in ('#', LOCKED)
+                       and (xx, yy) not in behind_locks}
+            if not outside <= reach:     # would cut something off: undo
+                for (dx, dy), t in before.items():
+                    self.tiles[dy][dx] = t
+                continue
+            self.locked_areas.append(inside)
+            for d in doors:
+                self.lock_doors.append((d, len(self.locked_areas) - 1))
+            for lx, ly in rng.sample(sorted(inside), rng.randint(1, 2)):
+                self.items.append({'kind': rng.choice(RANDOM_ITEMS),
+                                   'x': lx, 'y': ly})
+                occupied.add((lx, ly))
+            locked += 1
+
+    def _place_keys(self, occupied):
+        """One key per locked area, each where you can reach it without a
+        key. Keys are generic: any key fits any lock on this level."""
+        if not self.locked_areas:
+            return
+        reach = self.flood_reachable(through_locked=False)
+        behind_locks = set().union(*self.locked_areas)
+        spots = sorted(q for q in reach if self.tiles[q[1]][q[0]] == '.'
+                       and q not in occupied and q not in behind_locks)
+        for kx, ky in self.rng.sample(spots, len(self.locked_areas)):
+            self.items.append({'kind': 'key', 'x': kx, 'y': ky})
+            occupied.add((kx, ky))
 
     def _stock_vault(self, occupied):
-        """Loot and sleeping guardians inside the vault, and its key
-        somewhere you can reach without going through the vault."""
+        """Loot and sleeping guardians inside the vault."""
         rng = self.rng
         spots = rng.sample(sorted(self.vault), 7)
         n_items, n_guards = rng.randint(3, 4), rng.randint(2, 3)
@@ -412,12 +490,6 @@ class Game:
             m['hp'] = m['max_hp'] = int(m['max_hp'] * GUARDIAN_HP)
             self.monsters.append(m)
             occupied.add((x, y))
-        reach = self.flood_reachable(through_locked=False)
-        key_spots = sorted(q for q in reach if self.tiles[q[1]][q[0]] == '.'
-                           and q not in occupied and q not in self.vault)
-        kx, ky = rng.choice(key_spots)
-        self.items.append({'kind': 'key', 'x': kx, 'y': ky})
-        occupied.add((kx, ky))
 
     def _overlaps(self, x, y, w, h, rooms):
         for (x2, y2, w2, h2) in rooms:
@@ -711,8 +783,8 @@ class Game:
         t = self.tiles[y][x]
         what = {'#': "A wall.", '>': "Stairs down.",
                 CLOSED: "A closed door.", OPEN: "An open door.",
-                LOCKED: ("A locked vault door; your key fits." if self.keys
-                         else "A locked vault door. Find its key.")
+                LOCKED: ("A locked door; your key fits." if self.keys
+                         else "A locked door. Find a key on this level.")
                 }.get(t, "Floor.")
         return what if (x, y) in self.visible else what[:-1] + " (remembered)."
 
@@ -754,12 +826,21 @@ class Game:
         return True
 
     def _unlock(self, x, y):
-        """Open the vault door with a key; its guardians wake up."""
+        """Use a key on a locked door: every door of that area unlocks (the
+        one you used swings open). A vault's guardians wake up."""
         if not self.keys:
             self.say("Locked. There must be a key on this level.")
             return False
+        area = next((i for d, i in self.lock_doors if d == (x, y)), None)
         self.keys -= 1
-        self.tiles[y][x] = OPEN
+        doors = [d for d, i in self.lock_doors if i == area] or [(x, y)]
+        for dx, dy in doors:
+            self.tiles[dy][dx] = OPEN if (dx, dy) == (x, y) else CLOSED
+        self.lock_doors = [(d, i) for d, i in self.lock_doors if i != area]
+        tiles = self.locked_areas[area] if area is not None else set()
+        if not (tiles & self.vault):
+            self.say("The key turns. The lock clicks open.", 'good')
+            return True
         self.say("The key turns. The vault door grinds open!", 'good')
         self.log_event('vault')
         woke = False
