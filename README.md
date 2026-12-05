@@ -67,7 +67,7 @@ drawn dim. You regain 1 HP every 5 turns.
 | `W` | wraith | hits hard, sometimes moves twice |
 | `a` | archer | shoots from up to 5 tiles away |
 | `S` | shade | invisible until it's next to you |
-| `V` | vampire | below depth 8; each bite heals it |
+| `V` | vampire | depth 9+; each bite heals it by half the damage |
 | `L` | lich | every 8 depths; binds the Amulet until it's destroyed |
 
 ## Items
@@ -93,6 +93,9 @@ Press `o` in the game. Settings are saved to `~/.depths_settings.json`.
 | HP regen | on | regain 1 HP every 5 turns |
 
 A run that uses any non-default setting is marked `+` in the high scores.
+
+Scores from before the map grew (December 2026) are lower: the bigger map has
+twice the monsters per depth, so new runs earn about twice the XP and score.
 
 ## High scores
 

@@ -57,3 +57,13 @@ change has tests.
 Branch `bigger-map`, one commit per part (1, then 2), tests and a headless
 screen check after each, a fresh-context review of the branch, fixes, then push
 the branch. Merge after you've played it.
+
+## Review decisions
+
+- Vampire drain is **half the bite** (user's choice). With full drain, a
+  vampire couldn't be beaten in melee unless your Dmg was higher than its bite.
+  No drain after a bite that kills you.
+- Scores: twice the monsters per depth gives about twice the score per depth.
+  Accepted (user's choice) and noted in the README. The plan's "scores are
+  unaffected" was wrong.
+- README and help both say "depth 9+".

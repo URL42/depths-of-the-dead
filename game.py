@@ -70,7 +70,7 @@ MONSTER_TYPES = {
     # hidden: you only see it when it's next to you, or just after a hit.
     'shade':  dict(glyph='S', hp=10, dmg=5, xp=16, wake=5, flee=False,
                    fast=0.0,  slow=False, hidden=True),
-    # drain: each bite heals it by the damage dealt (up to max HP).
+    # drain: each bite heals it by half the damage dealt (up to max HP).
     'vampire': dict(glyph='V', hp=16, dmg=5, xp=30, wake=8, flee=False,
                     fast=0.0,  slow=False, drain=True),
     # boss: never in the random spawn pool; placed only on boss depths.
@@ -658,8 +658,10 @@ class Game:
         self.killer = m['kind']
         self.flash.add((self.px, self.py))
         self.say("The %s %s you for %d." % (m['kind'], verb, m['dmg']), 'hurt')
-        if MONSTER_TYPES[m['kind']].get('drain') and m['hp'] < m['max_hp']:
-            healed = min(m['dmg'], m['max_hp'] - m['hp'])
+        if (MONSTER_TYPES[m['kind']].get('drain') and self.hp > 0
+                and m['hp'] < m['max_hp']):
+            # Half the bite: out-hit that and you win the exchange.
+            healed = min(m['dmg'] // 2, m['max_hp'] - m['hp'])
             m['hp'] += healed
             self.say("The %s drinks your blood (+%d HP)." % (m['kind'], healed),
                      'warn')
@@ -972,7 +974,7 @@ def help_pages(g):
         if base.get('hidden'):
             notes.append('unseen until adjacent')
         if base.get('drain'):
-            notes.append('heals by biting you')
+            notes.append('heals half of each bite')
         page2.append('        %s  %-8s %3d  %3d  %s'
                      % (base['glyph'], kind, hp, dmg, ', '.join(notes)))
     in_view = ['%s %d/%d' % (m['kind'], m['hp'], m['max_hp'])
@@ -1868,14 +1870,18 @@ def test_vampire():
     v = g._make_monster('vampire', 3, 10)
     v['awake'] = True
     g.monsters.append(v)
-    v['hp'] = v['max_hp'] - 2
+    v['hp'] = v['max_hp'] - 1
     hp0 = g.hp
     g.monsters_turn()
     assert g.hp == hp0 - v['dmg'], 'vampire did not bite'
     assert v['hp'] == v['max_hp'], 'drain should heal, capped at max HP'
     v['hp'] = 1
     g.monsters_turn()
-    assert v['hp'] == 1 + v['dmg'], 'drain healed the wrong amount'
+    assert v['hp'] == 1 + v['dmg'] // 2, 'drain should heal half the bite'
+    g.hp = 1                      # a fatal bite: no drain after it
+    v['hp'] = 1
+    g.monsters_turn()
+    assert g.hp <= 0 and v['hp'] == 1, 'drained after a fatal bite'
 
 
 def test_regen():
