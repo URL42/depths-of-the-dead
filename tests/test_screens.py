@@ -260,3 +260,19 @@ def test_camera_recentres_on_a_new_level(capsys):
     Terminal.render(t, g)
     assert t.cam_top == 0 and t.cam_level == (id(g), g.depth)
     capsys.readouterr()
+
+
+def test_light_fades_with_distance():
+    from depths.screens import COL_WALL_MEM, FLOOR_RAMP, WALL_RAMP, light_level
+    g = _blank_game()
+    _carve_row(g, 10, 1, 30)
+    g.px, g.py = 2, 10
+    g.compute_fov()
+    levels = [light_level(g, x, 10) for x in range(2, 11)]
+    assert levels == sorted(levels) and levels[0] == 0 and levels[-1] == 3
+    assert tile_glyph(g, 3, 10)[1] == FLOOR_RAMP[0], 'next to you: brightest'
+    assert tile_glyph(g, 3, 9)[1] == WALL_RAMP[0]
+    assert tile_glyph(g, 10, 10)[1] == FLOOR_RAMP[3], 'edge of the light'
+    g.px = 20                                 # walk away: it's remembered
+    g.compute_fov()
+    assert tile_glyph(g, 3, 9)[1] == COL_WALL_MEM

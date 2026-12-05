@@ -48,7 +48,12 @@ MOVES = {
 }
 WAIT_KEYS = {'.', ' ', '5'}
 
-COL_FLOOR_VIS = 241
+COL_FLOOR_VIS = 241   # (kept for reference; lit tiles use the ramps below)
+# Your light fades with distance: lit walls and floor step down these ramps
+# from right next to you (first) to the edge of your sight (last), then to
+# the *_MEM colours once you've walked away.
+WALL_RAMP = [146, 103, 60, 60]     # pale lavender -> dusky purple
+FLOOR_RAMP = [246, 243, 240, 239]  # light grey -> dim grey
 COL_FLOOR_MEM = 237
 COL_WALL_VIS = 103
 COL_WALL_MEM = 238
@@ -137,6 +142,14 @@ def aim_tiles(g):
     return out & g.visible
 
 
+def light_level(g, x, y):
+    """0 (brightest, next to you) .. 3 (the edge of your light), by distance
+    as a share of your current sight radius (a Flare counts)."""
+    radius = 14 if g.turns == g.flare_turn else g.fov_radius
+    d = ((x - g.px) ** 2 + (y - g.py) ** 2) ** 0.5
+    return min(3, int(4 * d / (radius + 1)))
+
+
 def tile_glyph(g, x, y):
     """(char, colour) to draw at (x, y). Pure, so the fog rules are tested.
 
@@ -153,7 +166,8 @@ def tile_glyph(g, x, y):
         return ' ', 250
     t = g.tiles[y][x]
     if t == '#':
-        ch, col = '#', COL_WALL_VIS if vis else COL_WALL_MEM
+        ch = '#'
+        col = WALL_RAMP[light_level(g, x, y)] if vis else COL_WALL_MEM
     elif t == '>':
         ch, col = '>', COL_STAIR_VIS if vis else COL_STAIR_MEM
     elif t in (CLOSED, LOCKED):
@@ -163,7 +177,8 @@ def tile_glyph(g, x, y):
     elif t == OPEN:
         ch, col = "'", COL_DOOR_VIS if vis else COL_DOOR_MEM
     else:
-        ch, col = '.', COL_FLOOR_VIS if vis else COL_FLOOR_MEM
+        ch = '.'
+        col = FLOOR_RAMP[light_level(g, x, y)] if vis else COL_FLOOR_MEM
     if vis:
         it = g.item_at(x, y)
         if it is not None and t != '>':   # stairs stay visible under items
