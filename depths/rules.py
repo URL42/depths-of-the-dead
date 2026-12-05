@@ -570,20 +570,30 @@ class Game:
     # ---- field of view ----------------------------------------------------
 
     def _los(self, x0, y0, x1, y1):
-        """Bresenham line of sight; False if a wall blocks before endpoint."""
+        """Bresenham line of sight; False if a wall blocks before endpoint.
+        A diagonal step through a gap where two blocking tiles only touch
+        at their corners is blocked too, so light can't squeeze past a
+        corner. (The tile right next to you is always visible.)"""
         dx, dy = abs(x1 - x0), abs(y1 - y0)
         sx = sign(x1 - x0)
         sy = sign(y1 - y0)
         err = dx - dy
         x, y = x0, y0
+        first = True
         while (x, y) != (x1, y1):
             e2 = 2 * err
+            px, py = x, y
             if e2 > -dy:
                 err -= dy
                 x += sx
             if e2 < dx:
                 err += dx
                 y += sy
+            if x != px and y != py and not first and \
+                    blocks_sight(self.tiles[py][x]) and \
+                    blocks_sight(self.tiles[y][px]):
+                return False
+            first = False
             if (x, y) == (x1, y1):
                 break
             if blocks_sight(self.tiles[y][x]):

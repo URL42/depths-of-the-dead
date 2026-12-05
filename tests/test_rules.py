@@ -1198,3 +1198,20 @@ def test_key_texts_are_not_just_for_vaults():
     g.try_move(1, 0)
     assert g.keys == 1 and 'locked door' in g.msgs[-1][0]
     assert not any('vault' in text for text, _ in g.msgs)
+
+
+def test_light_does_not_squeeze_past_corners():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 5)          # a room's edge...
+    _carve_row(g, 9, 6, 11)          # ...and another that only touches it
+    g.px, g.py = 2, 10               # diagonally at (5,10)/(6,9)
+    g.compute_fov()
+    assert not any(g.tiles[y][x] == '.' and x >= 7 and y <= 9
+                   for x, y in g.visible), 'light leaked past the corner'
+    g.px = 5                         # standing at the gap: the diagonal
+    g.compute_fov()                  # neighbour is always visible
+    assert (6, 9) in g.visible
+    # and monsters can't see you through such a gap either
+    m = g._make_monster('orc', 9, 9)
+    g.px = 2
+    assert not g._sees_player(m, 10)
