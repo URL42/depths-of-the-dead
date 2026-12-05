@@ -13,6 +13,7 @@ Controls:
   t then a direction                              : throw a dagger
   x                                               : look around (no turn)
   a                                               : class ability
+  /                                               : ask the narrator
   c then a direction                              : close a door
   o                                               : options (fog, difficulty...)
   e                                               : escape (needs an amulet)

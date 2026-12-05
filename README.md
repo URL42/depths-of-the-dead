@@ -50,6 +50,7 @@ start, and each has one ability on the `a` key with a cooldown.
 | `t` + direction | throw a dagger |
 | `c` + direction | close an open door |
 | `a` | class ability (Shield Bash needs a direction) |
+| `/` | ask MAUSOLEUM.EXE a question |
 | `x` | look around: move a cursor to inspect tiles (no turn) |
 | `m` | map overview: the whole level at half height (no turn) |
 | `o` | options |
@@ -110,6 +111,7 @@ Press `o` in the game. Settings are saved to `~/.depths_settings.json`.
 | Difficulty | normal | easy / hard: monster HP and damage x0.75 / x1.25 |
 | Slow orcs | on | orcs move every other turn |
 | HP regen | on | regain 1 HP every 5 turns |
+| Narrator | on | MAUSOLEUM.EXE's comments and answers (needs setup, see below) |
 
 A run that uses any non-default setting is marked `+` in the high scores.
 
@@ -129,6 +131,35 @@ and dying never leaves one behind: it's still permadeath, so you can't reload
 after a bad fight. Saves live in `~/.depths_saves/`. A saved run isn't
 scored until it really ends.
 
+## The narrator: MAUSOLEUM.EXE (optional)
+
+The dungeon is run by MAUSOLEUM.EXE, a glitchy, gleefully unhinged dungeon
+operating system that's delighted by your gory demise. With a language model
+set up, it:
+
+- announces each new level,
+- quips about big moments (first kills, vaults, close calls, amulets),
+- writes your eulogy on the recap screen,
+- answers questions: press `/` and type. It only knows what you can see.
+
+It works with any OpenAI-compatible chat API: Ollama, LM Studio, vLLM or a
+hosted provider. Create `~/.depths_narrator.json`:
+
+```json
+{
+  "base_url": "http://localhost:11434/v1",
+  "model": "qwen4:35b-a3b",
+  "timeout": 8
+}
+```
+
+For a hosted API, add `"api_key_env": "OPENAI_API_KEY"`: the *name* of the
+environment variable that holds your key, never the key itself. Requests run
+in the background, one at a time, so the game never waits on the model. If
+it's off, not set up, or not answering, everything plays the same and the
+recap uses a canned eulogy. Turn it off in Options; that doesn't mark your
+run as custom. Its prompts are in `depths/prompts/mausoleum.md`.
+
 ## Run recaps
 
 Every run that ends (death, escape, or a quit after scoring) shows a recap:
@@ -145,6 +176,7 @@ close calls, lich lairs, amulets). It's also saved as a text file in
 | `depths/screens.py` | drawing and keyboard input |
 | `depths/storage.py` | the score and settings files |
 | `depths/app.py` | the main loop, menus and prompts |
+| `depths/narrator.py` | the optional LLM narrator; prompts in `depths/prompts/` |
 | `tests/` | pytest tests |
 
 Run the tests with [uv](https://docs.astral.sh/uv/):

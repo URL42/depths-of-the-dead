@@ -65,7 +65,8 @@ COL_ITEM = {'potion': 196, 'whetstone': 250, 'charm': 201, 'amulet': 226,
 COL_HP_OK = 71
 COL_HP_LOW = 178
 COL_HP_CRIT = 160
-COL_MSG = {'info': 250, 'hurt': 203, 'kill': 220, 'good': 114, 'warn': 208}
+COL_MSG = {'info': 250, 'hurt': 203, 'kill': 220, 'good': 114, 'warn': 208,
+           'narrator': 213}
 COL_MON_ASLEEP = 242
 COL_HIGHLIGHT = 220
 
@@ -176,6 +177,7 @@ def help_pages(g):
         "Doors   + closed (walk in to open), ' open; c closes one.",
         'Keys    . wait  d drink  t throw  x look  e escape  a ability',
         '        c close door   m overview   o options   ? help   q quit',
+        '        / ask MAUSOLEUM.EXE anything (when the narrator is on)',
         '',
         'You     %s. HP %d/%d   Dmg %d   Level %d   XP %d/%d'
         % ((CLASSES[g.cls]['name'] if g.cls else 'Adventurer'), g.hp,
@@ -258,27 +260,31 @@ OPTIONS = [   # (setting key, label, what it does)
     ('difficulty', 'Difficulty', 'monster HP and Dmg x0.75/1/1.25'),
     ('slow_orcs', 'Slow orcs', 'orcs move every other turn'),
     ('regen', 'HP regen', '1 HP every %d turns' % REGEN_TURNS),
+    ('narrator', 'Narrator', 'MAUSOLEUM.EXE comments and answers /'),
 ]
 
 
-def options_lines(settings, cursor):
-    """The options screen as plain lines, all under W. Pure, so tested."""
+def options_lines(settings, cursor, notes=None):
+    """The options screen as plain lines, all under W. Pure, so tested.
+    notes: {setting key: text} to show instead of the usual description."""
     def show(v):
         return {True: 'on', False: 'off'}.get(v, v)
     lines = ['DEPTHS OF THE DEAD: options            o, q or Esc: back', '']
     for i, (key, label, what) in enumerate(OPTIONS):
         mark = '>' if i == cursor else ' '
-        default = '' if settings[key] == DEFAULT_SETTINGS[key] else '*'
+        value = settings.get(key, DEFAULT_SETTINGS[key])
+        default = '' if value == DEFAULT_SETTINGS[key] else '*'
         lines.append('%s %-11s %-7s %-1s %s'
-                     % (mark, label, show(settings[key]), default, what))
+                     % (mark, label, show(value), default,
+                        (notes or {}).get(key, what)))
     lines += [
         '',
         'j/k or up/down: choose.  h/l, left/right, space, Enter: change.',
         '',
         'Settings are saved for future runs. Difficulty and slow orcs',
         'apply to monsters from the next depth on. * = not the default;',
-        'a run that uses any non-default setting is marked + in the',
-        'high scores.',
+        'a run with a non-default game setting (not the narrator) is',
+        'marked + in the high scores.',
     ]
     return lines
 
@@ -585,6 +591,22 @@ class Terminal:
 
         sys.stdout.write(''.join(out) + '\x1b[J')
         sys.stdout.flush()
+
+    def read_line(self, header, limit=100):
+        """Type a line under `header` lines. Enter returns the text (None if
+        blank), Esc returns None."""
+        buf = ''
+        while True:
+            self.render_help(header + [('> ' + buf + '_')[-(W - 3):]])
+            k = self.wait_key()
+            if k == 'esc':
+                return None
+            if k in ('\n', '\r'):
+                return buf.strip() or None
+            if k in ('\x7f', '\x08'):
+                buf = buf[:-1]
+            elif len(k) == 1 and k.isprintable() and len(buf) < limit:
+                buf += k
 
     def render_title(self):
         out = ['\x1b[H\x1b[2J']

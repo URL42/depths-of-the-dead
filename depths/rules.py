@@ -95,11 +95,19 @@ RANDOM_ITEMS = ['potion'] * 3 + ['whetstone'] * 2 + ['charm'] * 2 + \
 
 # Settings. Defaults keep every feature on; see options_menu() for the screen.
 DEFAULT_SETTINGS = {'fog': True, 'difficulty': 'normal',
-                    'slow_orcs': True, 'regen': True}
+                    'slow_orcs': True, 'regen': True, 'narrator': True}
 SETTING_CHOICES = {'fog': [True, False],
                    'difficulty': ['easy', 'normal', 'hard'],
                    'slow_orcs': [True, False],
-                   'regen': [True, False]}
+                   'regen': [True, False],
+                   'narrator': [True, False]}
+# Only these change the game itself, so only these mark a run as custom.
+GAMEPLAY_SETTINGS = ('fog', 'difficulty', 'slow_orcs', 'regen')
+
+
+def is_custom(settings):
+    return any(settings.get(k, DEFAULT_SETTINGS[k]) != DEFAULT_SETTINGS[k]
+               for k in GAMEPLAY_SETTINGS)
 DIFFICULTY_SCALE = {'easy': 0.75, 'normal': 1.0, 'hard': 1.25}
 
 
@@ -167,7 +175,7 @@ class Game:
             if valid_setting(k, v):
                 self.settings[k] = v
         # Any non-default setting during the run marks its score entry.
-        self.custom = self.settings != DEFAULT_SETTINGS
+        self.custom = is_custom(self.settings)
         self.seed = seed
         self.rng = random.Random(seed)
         self.depth = 1
@@ -512,7 +520,7 @@ class Game:
 
     def set_setting(self, key, value):
         self.settings[key] = value
-        if self.settings != DEFAULT_SETTINGS:
+        if is_custom(self.settings):
             self.custom = True
         self.compute_fov()   # fog may have changed
 

@@ -9,6 +9,16 @@ import random
 import sys
 import time
 
+from .narrator import (
+    MAJOR,
+    NAME,
+    Narrator,
+    canned_eulogy,
+    event_text,
+    load_config,
+    recap_with_eulogy,
+    wrap,
+)
 from .rules import (
     CLASSES,
     SETTING_CHOICES,
@@ -23,6 +33,7 @@ from .rules import (
 from .screens import (
     MOVES,
     OPTIONS,
+    RECAP_WIDTH,
     WAIT_KEYS,
     Terminal,
     class_select_lines,
@@ -70,10 +81,79 @@ def terminal_problem():
     return None
 
 
-def play(game, term, seeded=False):
+def narrator_on(game, narrator):
+    return narrator is not None and game.settings.get('narrator', True)
+
+
+def say_narrator(game, text):
+    """A narrator line in the message area: name first, at most 2 lines."""
+    for line in wrap(text, W - 1, NAME + ': ')[:2]:
+        game.say(line, 'narrator')
+
+
+def deliver(game, narrator):
+    """Show whatever the narrator has finished saying."""
+    for tag, text in narrator.poll():
+        if tag in ('quip', 'level', 'ask') and narrator_on(game, narrator):
+            say_narrator(game, text)
+
+
+def narrate_events(game, narrator, start, killed):
+    """Ask for quips about log events from index `start` on. Returns the
+    new start. `killed` is the set of kinds killed so far (updated)."""
+    for e in game.log[start:]:
+        first = e['what'] == 'kill' and e['kind'] not in killed
+        if e['what'] == 'kill':
+            killed.add(e['kind'])
+        if e['what'] == 'depth':
+            narrator.level_intro(game)
+            continue
+        text = event_text(e, first)
+        if text:
+            narrator.quip(game.turns, text, game, major=e['what'] in MAJOR)
+    return len(game.log)
+
+
+def ask_flow(game, term, narrator):
+    """/ : type a question, wait for MAUSOLEUM.EXE's answer, show it."""
+    if not narrator_on(game, narrator):
+        game.say("MAUSOLEUM.EXE is offline (narrator off, or not set up).")
+        return
+    question = term.read_line([NAME, '', 'Ask anything. It only knows what '
+                               'you can see.', 'Enter sends, Esc cancels.',
+                               ''])
+    if not question:
+        return
+    narrator.ask(question, game, '\n'.join(sum(help_pages(game), [])))
+    term.render_help([NAME, '', 'You asked: ' + question[:W - 14], '',
+                      'MAUSOLEUM.EXE is thinking... (Esc gives up)'])
+    deadline = time.monotonic() + narrator.long_timeout() + 2
+    answer = None
+    while answer is None and time.monotonic() < deadline:
+        for tag, text in narrator.poll():
+            if tag == 'ask':
+                answer = text
+            elif tag in ('quip', 'level'):
+                say_narrator(game, text)
+        if answer is None and term.get_key() == 'esc':
+            return
+    answer = answer or "...static. MAUSOLEUM.EXE isn't answering right now."
+    term.render_help([NAME, ''] + wrap('You asked: ' + question, W - 2)
+                     + [''] + wrap(answer, W - 2) + ['', 'Any key returns.'])
+    term.wait_key()
+
+
+def play(game, term, seeded=False, narrator=None):
     """Run turns until the run ends. Returns 'won', 'died', 'quit' or
     'saved'."""
+    log_seen = len(game.log)
+    killed = {e['kind'] for e in game.log if e['what'] == 'kill'}
+    if narrator_on(game, narrator):
+        narrator.warm_up()
+        narrator.level_intro(game)
     while True:
+        if narrator is not None:
+            deliver(game, narrator)
         term.render(game)
         if game.escaped:
             return 'won'
@@ -111,8 +191,13 @@ def play(game, term, seeded=False):
         if key == 'e':
             escape_prompt(game, term)
             continue
+        if key == '/':
+            ask_flow(game, term, narrator)
+            sys.stdout.write('\x1b[2J')
+            continue
         if key == 'o':
-            options_menu(game.settings, term, game.set_setting)
+            options_menu(game.settings, term, game.set_setting,
+                         narrator_notes(narrator))
             sys.stdout.write('\x1b[2J')
             continue
         acted = False
@@ -130,6 +215,8 @@ def play(game, term, seeded=False):
             acted = game.wait()
         if acted:
             game.end_turn()
+        if narrator_on(game, narrator) and len(game.log) > log_seen:
+            log_seen = narrate_events(game, narrator, log_seen, killed)
 
 
 def escape_prompt(game, term):
@@ -249,12 +336,16 @@ def throw_prompt(game, term):
     return False
 
 
-def options_menu(settings, term, apply=None):
+def narrator_notes(narrator):
+    return None if narrator else {'narrator': 'not set up (see the README)'}
+
+
+def options_menu(settings, term, apply=None, notes=None):
     """Change settings; each change is saved. In a game, `apply` (the
     game's set_setting) makes it take effect at once."""
     cursor = 0
     while True:
-        term.render_options(options_lines(settings, cursor))
+        term.render_options(options_lines(settings, cursor, notes))
         k = term.wait_key()
         if k in ('o', 'q', 'esc'):
             return
@@ -296,7 +387,26 @@ def tidy_path(path):
     return path
 
 
-def game_over(game, term, outcome, seeded):
+def get_eulogy(game, term, narrator, lines):
+    """MAUSOLEUM.EXE's eulogy: from the model if it answers in time (any key
+    skips the wait), else a canned line. None if the narrator is switched off."""
+    if not game.settings.get('narrator', True):
+        return None
+    if narrator is not None:
+        narrator.eulogy(lines)
+        term.render_recap(lines, [NAME + ' is composing your obituary...',
+                                  'Any key skips.'])
+        deadline = time.monotonic() + narrator.long_timeout() + 2
+        while time.monotonic() < deadline:
+            for tag, text in narrator.poll():
+                if tag == 'eulogy':
+                    return text
+            if term.get_key() is not None:
+                break
+    return canned_eulogy() or None
+
+
+def game_over(game, term, outcome, seeded, narrator=None):
     """Record the run, show the summary. Returns True to play again."""
     if outcome == 'won':
         cause = 'escaped, %d amulet%s' % (
@@ -312,6 +422,10 @@ def game_over(game, term, outcome, seeded):
     entry = make_entry(game, cause, seeded)
     table, rank, error = record_run(entry)
     lines = recap_lines(game, cause, entry['date'])
+    term.drain()
+    eulogy = get_eulogy(game, term, narrator, lines)
+    if eulogy:
+        lines = recap_with_eulogy(lines, eulogy, RECAP_WIDTH)
     path, recap_error = save_recap(lines, game.seed)
     term.drain()
     footer = ['Could not save the recap: %s' % recap_error if recap_error
@@ -323,7 +437,8 @@ def game_over(game, term, outcome, seeded):
     return term.wait_key(allowed={'r', 'q'}) == 'r'
 
 
-def run_games(term, args, settings, cls, game=None, seeded=False):
+def run_games(term, args, settings, cls, game=None, seeded=False,
+              narrator=None):
     """Play runs until the player stops (r on the game-over screen plays
     again with the same class). Starts with `game` if given (a loaded
     save). Returns the settings, which options may have changed."""
@@ -334,14 +449,26 @@ def run_games(term, args, settings, cls, game=None, seeded=False):
             game = Game(seed, settings, cls)
         sys.stdout.write('\x1b[?25l\x1b[2J')
         sys.stdout.flush()
-        outcome = play(game, term, seeded)
-        stop = outcome == 'saved' or not game_over(game, term, outcome, seeded)
+        outcome = play(game, term, seeded, narrator)
+        stop = outcome == 'saved' or \
+            not game_over(game, term, outcome, seeded, narrator)
         # In-game option changes were saved to the settings file; a loaded
         # save's own settings stay with that save.
         settings = load_settings()
         if stop:
             return settings
         game = None
+
+
+def make_narrator():
+    """MAUSOLEUM.EXE if ~/.depths_narrator.json is set up, else None."""
+    config = load_config()
+    if config is None:
+        return None
+    try:
+        return Narrator(config)
+    except (OSError, KeyError):           # prompts file missing or broken
+        return None
 
 
 def seed_arg(text):
@@ -367,6 +494,7 @@ def main():
         sys.exit('Depths of the Dead ' + problem)
 
     settings = load_settings()
+    narrator = make_narrator()
     term = Terminal()
     try:
         while True:                      # the title screen
@@ -386,14 +514,14 @@ def main():
                 term.wait_key()
                 continue
             if k == 'o':
-                options_menu(settings, term)
+                options_menu(settings, term, notes=narrator_notes(narrator))
                 continue
             if k == 'c':
                 loaded = continue_menu(term)
                 if loaded:
                     game, was_seeded = loaded
                     settings = run_games(term, args, settings, game.cls,
-                                         game, was_seeded)
+                                         game, was_seeded, narrator)
                 continue
             if k != 'n':
                 continue
@@ -402,7 +530,8 @@ def main():
                 continue
             term.render_help(intro_lines(cls))
             term.wait_key()
-            settings = run_games(term, args, settings, cls)
+            settings = run_games(term, args, settings, cls,
+                                 narrator=narrator)
     except KeyboardInterrupt:
         pass
     finally:
