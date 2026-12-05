@@ -225,3 +225,19 @@ def test_slot_lines_fit():
     lines = slot_lines([big, None, 'unreadable'], 'SAVE AND QUIT: pick a slot')
     assert all(len(line) + 1 <= W for line in lines), max(lines, key=len)
     assert 'empty' in lines[3] and 'unreadable' in lines[4]
+
+
+def test_camera_dead_zone():
+    from depths.screens import CAMERA_MARGIN
+    top = camera_top(20)                       # first frame: centred
+    assert top == 20 - VIEW_H // 2
+    for y in range(top + CAMERA_MARGIN, top + VIEW_H - CAMERA_MARGIN):
+        assert camera_top(y, top) == top, 'view moved inside the dead zone'
+    edge = top + VIEW_H - CAMERA_MARGIN        # one row past the zone
+    assert camera_top(edge, top) == top + 1, 'should scroll one row'
+    assert camera_top(top + CAMERA_MARGIN - 1, top) == top - 1
+    assert camera_top(H - 1, 0) == H - VIEW_H  # clamped at the bottom
+    assert camera_top(0, H - VIEW_H) == 0      # and the top
+    for y in range(H):                         # focus always on screen
+        t = camera_top(y, 5)
+        assert t <= y < t + VIEW_H

@@ -84,10 +84,24 @@ def hp_color(hp, max_hp):
     return COL_HP_CRIT
 
 
-def camera_top(focus_y):
-    """First map row on screen: the view centred on focus_y, clamped so it
-    never shows rows outside the map."""
-    return max(0, min(H - VIEW_H, focus_y - VIEW_H // 2))
+CAMERA_MARGIN = 6   # rows kept between you and the top/bottom of the view
+
+
+def camera_top(focus_y, prev_top=None):
+    """First map row on screen, clamped so it never shows rows outside the
+    map. With no previous view it centres on focus_y. Otherwise it's a
+    dead-zone camera: the view holds still while focus_y stays at least
+    CAMERA_MARGIN rows from its edges, so your light visibly sweeps across
+    the walls instead of the whole map sliding under you every step."""
+    if prev_top is None:
+        top = focus_y - VIEW_H // 2
+    else:
+        top = prev_top
+        if focus_y < top + CAMERA_MARGIN:
+            top = focus_y - CAMERA_MARGIN
+        elif focus_y > top + VIEW_H - 1 - CAMERA_MARGIN:
+            top = focus_y - (VIEW_H - 1 - CAMERA_MARGIN)
+    return max(0, min(H - VIEW_H, top))
 
 
 def overview_lines(g):
@@ -501,6 +515,7 @@ class Terminal:
 
     def __init__(self):
         self.nt = (sys.platform.startswith('win'))
+        self.cam_top = None   # the view's top row; kept between frames
         if self.nt:
             self._enable_vt()
             import msvcrt
@@ -559,7 +574,8 @@ class Terminal:
         """Draw the map, messages and status. With look=(x, y), show the
         look cursor there and describe the tile instead of the messages."""
         out = ['\x1b[H']
-        top = camera_top(look[1] if look is not None else g.py)
+        top = camera_top(look[1] if look is not None else g.py, self.cam_top)
+        self.cam_top = top
         aimed = aim_tiles(g)
         for y in range(top, top + VIEW_H):
             row = []
