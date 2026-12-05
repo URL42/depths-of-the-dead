@@ -137,3 +137,30 @@ def test_aim_tiles_shown():
     assert aim_tiles(g) == set()
     g.monsters_turn()
     assert aim_tiles(g) == {(5, 10), (4, 10), (3, 10), (2, 10)}
+
+
+def test_recap_lines():
+    from depths.screens import RECAP_WIDTH, recap_lines
+    g = _blank_game()
+    assert any('nothing. Not one thing.' in line
+               for line in recap_lines(g, 'quit', '2026-12-05'))
+    for kind, n in (('rat', 9), ('orc', 6), ('lich', 2), ('vampire', 1),
+                    ('wraith', 3), ('archer', 4), ('slime', 5), ('shade', 2)):
+        for _ in range(n):
+            g.log_event('kill', kind=kind)
+    g.kills = 32
+    g.log_event('vault')
+    g.log_event('close_call', hp=3)
+    g.depth = 8
+    g.log_event('depth')
+    g.log_event('amulet', count=1)
+    lines = recap_lines(g, 'killed by an orc', '2026-12-05')
+    assert all(len(line) <= RECAP_WIDTH for line in lines), \
+        max(lines, key=len)
+    text = '\n'.join(lines)
+    for want in ('killed by an orc on depth 8', '9 rats', '2 liches',
+                 '1 vampire', 'cracked open a vault', 'survived on 3 HP',
+                 "entered a lich's lair", 'took Amulet #1',
+                 'first vampire kill'):
+        assert want in text, want
+    assert 'first rat kill' not in text, 'rats are not a highlight'

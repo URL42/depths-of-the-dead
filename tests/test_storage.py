@@ -75,3 +75,15 @@ def test_default_paths_follow_home(tmp_path):
     record_run(entry)
     assert os.path.exists(os.path.join(os.environ['HOME'], '.depths_scores.json'))
     assert load_scores() == [entry]
+
+
+def test_save_recap_goes_to_home():
+    import os
+
+    from depths.storage import save_recap
+    path, err = save_recap(['line one', 'line two'], 42)
+    assert err is None
+    assert path.startswith(os.path.join(os.environ['HOME'], '.depths_runs'))
+    assert path.endswith('-42.txt')
+    with open(path) as f:
+        assert f.read() == 'line one\nline two\n'

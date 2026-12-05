@@ -4,6 +4,7 @@ and storage together. `main()` is the entry point.
 from __future__ import annotations
 
 import argparse
+import os
 import random
 import sys
 import time
@@ -16,8 +17,15 @@ from .screens import (
     Terminal,
     help_pages,
     options_lines,
+    recap_lines,
 )
-from .storage import load_settings, make_entry, record_run, save_settings
+from .storage import (
+    load_settings,
+    make_entry,
+    record_run,
+    save_recap,
+    save_settings,
+)
 
 # ----------------------------------------------------------------------------
 # Main game loop
@@ -182,7 +190,14 @@ def game_over(game, term, outcome, seeded):
         return False      # quit before scoring anything: not worth a record
     entry = make_entry(game, cause, seeded)
     table, rank, error = record_run(entry)
+    lines = recap_lines(game, cause, entry['date'])
+    path, recap_error = save_recap(lines, game.seed)
     term.drain()
+    footer = ['Could not save the recap: %s' % recap_error if recap_error
+              else 'Saved to ~/%s' % os.path.relpath(path, os.path.expanduser('~')),
+              'Any key: high scores']
+    term.render_recap(lines, footer)
+    term.wait_key()
     term.render_summary(entry, table, rank, error)
     return term.wait_key(allowed={'r', 'q'}) == 'r'
 

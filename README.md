@@ -109,6 +109,13 @@ twice the monsters per depth, so new runs earn about twice the XP and score.
 The game-over screen (win, death or quit) shows your top 10 runs. Press `r`
 to play again. Scores are saved to `~/.depths_scores.json`. Runs started with `--seed` are marked.
 
+## Run recaps
+
+Every run that ends (death, escape, or a quit after scoring) shows a recap:
+the result, score, turns, kills by monster and the run's highlights (vaults,
+close calls, lich lairs, amulets). It's also saved as a text file in
+`~/.depths_runs/`.
+
 ## Code layout
 
 | Path | What's in it |

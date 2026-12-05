@@ -172,6 +172,8 @@ class Game:
         self.vault = set()   # floor tiles of this level's vault, if any
         self.daggers = START_DAGGERS
         self.turns = 0       # player turns taken; drives HP regen
+        self.log = []        # notable events, for the run recap (plain data)
+        self.in_danger = False   # under 20% HP: a close call is being logged
         self.flash = set()   # tiles hit this turn; the renderer highlights them
         self.killer = None   # kind of the last monster that hit the player
         self.amulets = 0
@@ -515,6 +517,7 @@ class Game:
             self.hp = min(self.max_hp, self.hp + 10)
             self.xp_next = self.level * 10
             self.say("You feel stronger! Level %d." % self.level, 'good')
+            self.log_event('level', level=self.level)
 
     def check_pickup(self):
         here = [it for it in self.items
@@ -564,6 +567,7 @@ class Game:
             self.say("The scroll reveals this level's layout.", 'good')
         elif it['kind'] == 'amulet':
             self.amulets += 1
+            self.log_event('amulet', count=self.amulets)
             self.score += AMULET_BONUS
             self.stairs = (it['x'], it['y'])        # the way on opens here
             self.tiles[it['y']][it['x']] = '>'
@@ -705,6 +709,7 @@ class Game:
             self.depth += 1
             self.score += 25
             self.say("You descend to depth %d." % self.depth)
+            self.log_event('depth')
             self._gen_level()
         return True
 
@@ -716,6 +721,7 @@ class Game:
         self.keys -= 1
         self.tiles[y][x] = OPEN
         self.say("The key turns. The vault door grinds open!", 'good')
+        self.log_event('vault')
         woke = False
         for m in self.monsters:
             if (m['x'], m['y']) in self.vault:
@@ -748,6 +754,7 @@ class Game:
         if m['hp'] <= 0:
             self.monsters.remove(m)
             self.kills += 1
+            self.log_event('kill', kind=m['kind'])
             self.say("You kill the %s! +%d xp" % (m['kind'], m['xp']), 'kill')
             self.gain_xp(m['xp'])
             if MONSTER_TYPES[m['kind']].get('boss'):
@@ -958,14 +965,35 @@ class Game:
                     continue
             self._monster_act(m)
 
+    def log_event(self, what, **detail):
+        self.log.append(dict(turn=self.turns, depth=self.depth, what=what,
+                             **detail))
+
+    def _check_close_call(self):
+        """Log each time you drop to 20% HP or less and live; re-arms once
+        you're back above half."""
+        if 0 < self.hp <= self.max_hp // 5 and not self.in_danger:
+            self.in_danger = True
+            self.log_event('close_call', hp=self.hp)
+        elif self.hp > self.max_hp // 2:
+            self.in_danger = False
+
     def end_turn(self):
         """Everything that happens after the player's action."""
         self.monsters_turn()
+        self._check_close_call()
         self.turns += 1
         if (self.settings['regen'] and self.turns % REGEN_TURNS == 0
                 and 0 < self.hp < self.max_hp):
             self.hp += 1
         self.compute_fov()
+
+
+def plural(noun, n):
+    if n == 1:
+        return noun
+    return noun + ('es' if noun.endswith(('ch', 'sh', 's')) else 's')
+
 
 def with_article(noun):
     return ('an ' if noun[:1] in 'aeiou' else 'a ') + noun

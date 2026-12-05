@@ -24,9 +24,11 @@ from .rules import (
     VIEW_H,
     H,
     W,
+    is_boss_depth,
     kinds_at,
     monster_stats,
     next_boss_depth,
+    plural,
     potion_heal,
 )
 from .storage import MAX_SCORES
@@ -275,6 +277,63 @@ def options_lines(settings, cursor):
     return lines
 
 
+RECAP_WIDTH = W - 2
+NEED_RECAP_ROWS = 24   # recap lines shown; + blank, 2 footer lines, margin
+
+
+def recap_lines(g, cause, date):
+    """The run recap as plain text lines (at most RECAP_WIDTH wide), built
+    from Game.log. The screen shows it; storage saves it to a file. Pure."""
+    def wrap(prefix, text):
+        out, line = [], prefix
+        for word in text.split():
+            sep = '' if line == prefix or line.isspace() else ' '
+            if len(line) + len(sep) + len(word) > RECAP_WIDTH:
+                out.append(line)
+                line, sep = ' ' * len(prefix), ''
+            line += sep + word
+        out.append(line)
+        return out
+
+    kills = {}
+    for e in g.log:
+        if e['what'] == 'kill':
+            kills[e['kind']] = kills.get(e['kind'], 0) + 1
+    order = sorted(kills, key=lambda k: (-kills[k], k))
+    kill_text = ', '.join('%d %s' % (kills[k], plural(k, kills[k]))
+                          for k in order) or 'nothing. Not one thing.'
+    deepest = max([g.depth] + [e['depth'] for e in g.log])
+    lines = [
+        'DEPTHS OF THE DEAD: run recap',
+        '%s   seed %d%s' % (date, g.seed, '   (custom settings)'
+                            if g.custom else ''),
+        '',
+        'Result   %s on depth %d' % (cause, g.depth),
+        'Score    %d   Level %d   Turns %d   Deepest %d'
+        % (g.score, g.level, g.turns, deepest),
+    ]
+    lines += wrap('Kills    ', '(%d) %s' % (g.kills, kill_text))
+    lines += ['', 'Highlights']
+    seen_kinds = set()
+    highlights = []
+    for e in g.log:
+        what, d = e['what'], e['depth']
+        if what == 'kill' and e['kind'] not in seen_kinds:
+            seen_kinds.add(e['kind'])
+            if e['kind'] != 'rat':
+                highlights.append('depth %d: first %s kill' % (d, e['kind']))
+        elif what == 'vault':
+            highlights.append('depth %d: cracked open a vault' % d)
+        elif what == 'close_call':
+            highlights.append('depth %d: survived on %d HP' % (d, e['hp']))
+        elif what == 'amulet':
+            highlights.append('depth %d: took Amulet #%d' % (d, e['count']))
+        elif what == 'depth' and is_boss_depth(d):
+            highlights.append("depth %d: entered a lich's lair" % d)
+    lines += ['  ' + h for h in highlights] or ['  none. A quiet, forgettable life.']
+    return lines
+
+
 def status_lines(g):
     """The two status-bar lines (with colour codes). Pure, so widths are
     tested at late-game numbers."""
@@ -412,6 +471,21 @@ class Terminal:
 
     def render_options(self, lines):
         self.render_help(lines)
+
+    def render_recap(self, lines, footer):
+        """footer: a list of short lines shown under the recap."""
+        out = ['\x1b[H\x1b[2J\n']
+        body = lines[:NEED_RECAP_ROWS]
+        if len(lines) > NEED_RECAP_ROWS:
+            body[-1] = '  ...and more in the saved file.'
+        for i, line in enumerate(body):
+            col = COL_HIGHLIGHT if i == 0 else COL_MSG['info']
+            out.append(' %s%s\x1b[0m\n' % (fg(col), line))
+        out.append('\n')
+        for line in footer:
+            out.append(' %s\n' % line[:W - 2])
+        sys.stdout.write(''.join(out))
+        sys.stdout.flush()
 
     def render_summary(self, entry, table, rank, error):
         """Game-over screen: this run, then the top-10 table."""

@@ -822,3 +822,28 @@ def test_doors_are_placed_in_one_wide_gaps():
                              for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))]
                     assert sum(walls) >= 2, 'door with no walls beside it'
     assert doors > 20, 'too few doors in 20 levels: %d' % doors
+
+
+# ---- event log -------------------------------------------------------------
+
+def test_event_log():
+    from depths.rules import plural
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    r = g._make_monster('rat', 3, 10)
+    r['hp'] = 1
+    g.monsters.append(r)
+    g.try_move(1, 0)
+    assert [e['what'] for e in g.log] == ['kill'] and g.log[0]['kind'] == 'rat'
+    g.hp = g.max_hp // 5               # a close call...
+    g.end_turn()
+    g.end_turn()
+    assert [e['what'] for e in g.log].count('close_call') == 1, 'logged twice'
+    g.hp = g.max_hp                    # ...healed, then another one
+    g.end_turn()
+    g.hp = 1
+    g.end_turn()
+    assert [e['what'] for e in g.log].count('close_call') == 2, 'did not re-arm'
+    assert plural('rat', 1) == 'rat' and plural('lich', 2) == 'liches'
+    assert plural('orc', 3) == 'orcs'

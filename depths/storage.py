@@ -129,3 +129,22 @@ def record_run(entry, path=None):
     except OSError as e:
         return table, rank, str(e)
     return table, rank, None
+
+
+def runs_dir():
+    return os.path.join(os.path.expanduser('~'), '.depths_runs')
+
+
+def save_recap(lines, seed, path_dir=None):
+    """Write a run recap to ~/.depths_runs/<date-time>-<seed>.txt.
+    Returns (path, error message or None)."""
+    path_dir = path_dir or runs_dir()
+    name = '%s-%d.txt' % (time.strftime('%Y-%m-%d-%H%M%S'), seed)
+    path = os.path.join(path_dir, name)
+    try:
+        os.makedirs(path_dir, exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(lines) + '\n')
+    except OSError as e:
+        return path, str(e)
+    return path, None
