@@ -1,8 +1,9 @@
 # Depths of the Dead
 
 A small terminal roguelike in one Python file, standard library only. Fight
-your way down eight procedurally generated depths, destroy the lich and take
-the Amulet it guards. Permadeath.
+your way down through procedurally generated depths. Every 8th depth a lich
+guards an Amulet: take it, then escape with your score multiplied, or push
+deeper for the next one. Permadeath.
 
 ```
 ##.......#.## ####       ########
@@ -39,11 +40,17 @@ macOS and Linux. Windows has a code path but hasn't been tested.
 | `t` + direction | throw a dagger |
 | `x` | look around: move a cursor to inspect tiles (no turn) |
 | `o` | options |
+| `e` | escape (needs an amulet; asks first) |
 | `?` | help: your stats, items, and monster stats at this depth |
 | `q` | quit (the run is still scored) |
 
-Step onto `>` to go one depth deeper. Monsters get tougher each depth. On
-depth 8 there are no stairs: kill the lich, then take the Amulet (`"`) to win.
+Step onto `>` to go one depth deeper. Monsters get tougher each depth.
+
+Every 8th depth (8, 16, 24…) has no stairs: a lich guards an Amulet (`"`).
+Kill the lich, take the Amulet, and stairs open below. Then press `e` to
+escape, which ends the run with your score multiplied by the amulets you hold,
+or keep going down for the next one. Die with amulets and you keep your
+score, but not the multiplier.
 
 Monsters only notice you if they can see you, and they give up after a few
 turns out of sight, so you can back away from a fight. Sleeping monsters are
@@ -59,7 +66,7 @@ drawn dim. You regain 1 HP every 5 turns.
 | `W` | wraith | hits hard, sometimes moves twice |
 | `a` | archer | shoots from up to 5 tiles away |
 | `S` | shade | invisible until it's next to you |
-| `L` | lich | binds the Amulet on depth 8 until it's destroyed |
+| `L` | lich | every 8 depths; binds the Amulet until it's destroyed |
 
 ## Items
 
@@ -70,7 +77,7 @@ drawn dim. You regain 1 HP every 5 turns.
 | `*` | charm | +2 max HP, permanent |
 | `)` | dagger | carry up to 5; `t` throws one; pick it back up |
 | `?` | map scroll | rare: reveals the layout of the current level |
-| `"` | amulet | depth 8: kill the lich, then take it to win |
+| `"` | amulet | every 8 depths: kill the lich, take it, then escape or go deeper |
 
 ## Options
 

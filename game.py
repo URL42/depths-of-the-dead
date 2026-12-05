@@ -13,6 +13,7 @@ Controls:
   t then a direction                              : throw a dagger
   x                                               : look around (no turn)
   o                                               : options (fog, difficulty...)
+  e                                               : escape (needs an amulet)
   q                                               : quit (the run is still scored)
   Stepping onto '>' takes stairs to the next depth. Permadeath applies.
   High scores are kept in ~/.depths_scores.json.
@@ -41,8 +42,8 @@ FOV_RADIUS = 8
 MAX_POTIONS = 3
 LOSE_TRACK_TURNS = 5   # turns out of sight before a monster gives up
 REGEN_TURNS = 5        # you regain 1 HP every this many turns
-FINAL_DEPTH = 8        # no stairs here: the amulet and its lich instead
-WIN_BONUS = 250
+BOSS_EVERY = 8         # every 8th depth: no stairs, an amulet and its lich
+AMULET_BONUS = 250
 SPLIT_MIN_HP = 4       # slimes left with less than this don't split
 START_DAGGERS = 2
 MAX_DAGGERS = 5
@@ -66,7 +67,7 @@ MONSTER_TYPES = {
     # hidden: you only see it when it's next to you, or just after a hit.
     'shade':  dict(glyph='S', hp=10, dmg=5, xp=16, wake=5, flee=False,
                    fast=0.0,  slow=False, hidden=True),
-    # boss: never in the random spawn pool; placed only on FINAL_DEPTH.
+    # boss: never in the random spawn pool; placed only on boss depths.
     'lich':   dict(glyph='L', hp=30, dmg=5, xp=100, wake=10, flee=False,
                    fast=0.0,  slow=False, boss=True),
 }
@@ -128,6 +129,15 @@ def monster_stats(kind, depth, scale=1.0):
     return max(1, int(hp * scale + 0.5)), max(1, int(dmg * scale + 0.5))
 
 
+def is_boss_depth(depth):
+    return depth % BOSS_EVERY == 0
+
+
+def next_boss_depth(depth):
+    """The boss depth at or below this one (8 for depths 1-8, 16 for 9-16)."""
+    return ((depth - 1) // BOSS_EVERY + 1) * BOSS_EVERY
+
+
 def potion_heal(max_hp):
     return max(max_hp // 2, 8)
 
@@ -169,7 +179,8 @@ class Game:
         self.turns = 0       # player turns taken; drives HP regen
         self.flash = set()   # tiles hit this turn; the renderer highlights them
         self.killer = None   # kind of the last monster that hit the player
-        self.won = False
+        self.amulets = 0
+        self.escaped = False   # the run ended by escaping (a win)
         self._gen_level()
         self.say("Find the stairs '>'. Press ? for help, items and foes.")
 
@@ -229,11 +240,11 @@ class Game:
         goal = (gx + gw // 2, gy + gh // 2)
         self.px, self.py = self.spawn
         occupied = {self.spawn, goal}
-        if self.depth < FINAL_DEPTH:
+        if not is_boss_depth(self.depth):
             self.stairs = goal
             self.tiles[goal[1]][goal[0]] = '>'
         else:
-            # Final depth: no stairs. The amulet sits in the last room with
+            # Boss depth: no stairs until the amulet is taken. The amulet sits in the last room with
             # the lich beside it.
             self.stairs = None
             self.items.append({'kind': 'amulet', 'x': goal[0], 'y': goal[1]})
@@ -453,9 +464,23 @@ class Game:
             self._reveal_layout()
             self.say("The scroll reveals this level's layout.", 'good')
         elif it['kind'] == 'amulet':
-            self.won = True
-            self.score += WIN_BONUS
-            self.say("You take the Amulet! You have won!", 'kill')
+            self.amulets += 1
+            self.score += AMULET_BONUS
+            self.stairs = (it['x'], it['y'])        # the way on opens here
+            self.tiles[it['y']][it['x']] = '>'
+            self.say("You take the Amulet! Stairs open below.", 'kill')
+            self.say("e escapes (score x%d), or go deeper." % self.amulets,
+                     'good')
+
+    def escape(self):
+        """End the run as a win, score times amulets held. Returns True if
+        allowed (you need at least one amulet)."""
+        if self.amulets == 0:
+            self.say("You need an amulet to escape.")
+            return False
+        self.score *= self.amulets
+        self.escaped = True
+        return True
 
     def _reveal_layout(self):
         """Mark every open tile, and every wall touching one, as seen."""
@@ -536,7 +561,7 @@ class Game:
                     'charm': "A charm: +2 max HP, permanent.",
                     'dagger': "A dagger: t throws it.",
                     'scroll': "A map scroll: reveals this level.",
-                    'amulet': "The Amulet! Kill the lich, then take it.",
+                    'amulet': "The Amulet! Kill the lich, take it, escape.",
                 }[it['kind']][:-1] + on + '.'
         t = self.tiles[y][x]
         what = {'#': "A wall.", '>': "Stairs down."}.get(t, "Floor.")
@@ -832,11 +857,13 @@ def help_pages(g):
     page1 = [
         'DEPTHS OF THE DEAD: how to play (1/2)         any key: next',
         '',
-        'Goal    Reach depth %d, destroy the lich, take the Amulet (").'
-        % FINAL_DEPTH,
+        'Goal    Depth %d: kill the lich and take its Amulet ("). Then e'
+        % BOSS_EVERY,
+        '        escapes (score x amulets) or go deeper: a lich every %d.'
+        % BOSS_EVERY,
         'Move    hjkl or arrows, yubn diagonals. Walk into a foe to',
         '        attack it. Step onto > to go one depth deeper.',
-        'Keys    . wait   d drink   t throw   x look',
+        'Keys    . wait   d drink   t throw   x look   e escape',
         '        o options   ? help   q quit',
         '',
         'You     HP %d/%d   Dmg %d   Level %d   XP %d/%d'
@@ -857,8 +884,8 @@ def help_pages(g):
         % THROW_RANGE,
         '                      your Dmg; walk over it to pick it up',
         '        ?  map scroll reveals the layout of this level',
-        '        "  amulet     depth %d: kill the lich, then take it'
-        % FINAL_DEPTH,
+        '        "  amulet     every %d depths; take it, then e escapes'
+        % BOSS_EVERY,
         '',
         'Seed    %d  (replay this dungeon with --seed %d)' % (g.seed, g.seed),
     ]
@@ -877,8 +904,9 @@ def help_pages(g):
     for kind, base in MONSTER_TYPES.items():
         notes = []
         if base.get('boss'):
-            hp, dmg = monster_stats(kind, FINAL_DEPTH, scale)
-            notes.append('guards the amulet on depth %d' % FINAL_DEPTH)
+            boss_at = next_boss_depth(g.depth)
+            hp, dmg = monster_stats(kind, boss_at, scale)
+            notes.append('every %d depths; next on %d' % (BOSS_EVERY, boss_at))
         else:
             hp, dmg = monster_stats(kind, g.depth, scale)
             first = next(d for d in range(1, 100) if kind in kinds_at(d))
@@ -943,11 +971,14 @@ def status_lines(g):
     bar = '#' * filled + '-' * (bar_len - filled)
     return [
         ' Depth %d/%d   HP [%s%s\x1b[0m] %d/%d   Dmg %d'
-        % (g.depth, FINAL_DEPTH, fg(hp_color(g.hp, g.max_hp)), bar, g.hp,
+        % (g.depth, next_boss_depth(g.depth), fg(hp_color(g.hp, g.max_hp)),
+           bar, g.hp,
            g.max_hp, g.p_dmg),
-        ' Level %d   XP %d/%d   Pack %s!%d %s)%d\x1b[0m   Score %d   ? help'
+        ' Level %d   XP %d/%d   Pack %s!%d %s)%d%s\x1b[0m   Score %d   ? help'
         % (g.level, g.xp, g.xp_next, fg(COL_ITEM['potion']), g.potions,
-           fg(COL_ITEM['dagger']), g.daggers, g.score),
+           fg(COL_ITEM['dagger']), g.daggers,
+           ' %s"%d' % (fg(COL_ITEM['amulet']), g.amulets) if g.amulets else '',
+           g.score),
     ]
 
 
@@ -1058,7 +1089,7 @@ class Terminal:
         out = ['\x1b[H\x1b[2J\n']
         if entry['cause'] == 'quit':
             col = COL_MSG['info']
-        elif entry['cause'].startswith('won'):
+        elif entry['cause'].startswith('escaped'):
             col = COL_HIGHLIGHT
         else:
             col = COL_MSG['hurt']
@@ -1599,10 +1630,10 @@ def test_amulet_bound_until_lich_dies():
     lich = g._make_monster('lich', 4, 10)
     g.monsters.append(lich)
     g.try_move(1, 0)
-    assert not g.won and g.item_at(3, 10), 'took the amulet past the lich'
+    assert g.amulets == 0 and g.item_at(3, 10), 'took the amulet past the lich'
     lich['hp'] = 1
     g.try_move(1, 0)                         # kill it while standing on it
-    assert g.won, 'killing the lich did not release the amulet'
+    assert g.amulets == 1, 'killing the lich did not release the amulet'
 
 
 def test_two_items_one_tile():
@@ -1808,38 +1839,67 @@ def test_help_fits_screen():
 def test_status_fits_late_game():
     import re
     g = Game(1)
-    g.depth, g.hp, g.max_hp, g.p_dmg = FINAL_DEPTH, 120, 120, 20
+    g.depth, g.hp, g.max_hp, g.p_dmg = 23, 120, 120, 20
     g.level, g.xp, g.xp_next, g.score = 12, 300, 360, 99999
-    g.potions, g.daggers = MAX_POTIONS, MAX_DAGGERS
+    g.potions, g.daggers, g.amulets = MAX_POTIONS, MAX_DAGGERS, 3
     for line in status_lines(g):
         plain = re.sub(r'\x1b\[[0-9;]*m', '', line)
         assert len(plain) <= W, 'status too wide (%d): %r' % (len(plain), plain)
 
 
-def test_final_depth_and_win():
+def test_boss_depths():
     for seed in range(1, 31):
         g = Game(seed)
         assert not any(it['kind'] == 'amulet' for it in g.items), \
             'seed %d: amulet rolled as a random item' % seed
-        g.depth = FINAL_DEPTH
+        for depth in (BOSS_EVERY, 2 * BOSS_EVERY):
+            g.depth = depth
+            g._gen_level()
+            assert g.stairs is None and not any('>' in r for r in g.tiles), \
+                'seed %d depth %d: boss depth has stairs' % (seed, depth)
+            amulets = [it for it in g.items if it['kind'] == 'amulet']
+            assert len(amulets) == 1, 'seed %d: %d amulets' % (seed, len(amulets))
+            a = amulets[0]
+            liches = [m for m in g.monsters if m['kind'] == 'lich']
+            assert len(liches) == 1, 'seed %d: no lich' % seed
+            lich = liches[0]
+            assert max(abs(lich['x'] - a['x']), abs(lich['y'] - a['y'])) == 1, \
+                'seed %d: lich not beside the amulet' % seed
+            assert (a['x'], a['y']) in g.flood_reachable(), \
+                'seed %d: amulet unreachable' % seed
+    for depth in (BOSS_EVERY + 1, 2 * BOSS_EVERY - 1):
+        g.depth = depth
         g._gen_level()
-        assert g.stairs is None and not any('>' in r for r in g.tiles), \
-            'seed %d: final depth has stairs' % seed
-        amulets = [it for it in g.items if it['kind'] == 'amulet']
-        assert len(amulets) == 1, 'seed %d: %d amulets' % (seed, len(amulets))
-        a = amulets[0]
-        liches = [m for m in g.monsters if m['kind'] == 'lich']
-        assert len(liches) == 1, 'seed %d: no lich' % seed
-        lich = liches[0]
-        assert max(abs(lich['x'] - a['x']), abs(lich['y'] - a['y'])) == 1, \
-            'seed %d: lich not beside the amulet' % seed
-        assert (a['x'], a['y']) in g.flood_reachable(), \
-            'seed %d: amulet unreachable' % seed
-    g.monsters = [m for m in g.monsters if m['kind'] != 'lich']  # slain
+        assert g.stairs and not any(it['kind'] == 'amulet' for it in g.items), \
+            'depth %d should be a normal level' % depth
+    assert next_boss_depth(1) == next_boss_depth(8) == 8
+    assert next_boss_depth(9) == 16
+
+
+def test_amulet_opens_stairs_and_escape():
+    g = Game(4)
+    g.depth = BOSS_EVERY
+    g._gen_level()
+    g.monsters = [m for m in g.monsters if m['kind'] != 'lich']   # slain
+    a = [it for it in g.items if it['kind'] == 'amulet'][0]
+    assert g.escape() is False and not g.escaped, 'escaped with no amulet'
     score0 = g.score
     g.px, g.py = a['x'], a['y']
     g.check_pickup()
-    assert g.won and g.score == score0 + 3 + WIN_BONUS, 'amulet did not win'
+    assert g.amulets == 1 and not g.escaped, 'amulet ended the run'
+    assert g.score == score0 + 3 + AMULET_BONUS
+    assert g.tiles[a['y']][a['x']] == '>' and g.stairs == (a['x'], a['y'])
+    # step off and back on: down to the next depth
+    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        if g.tiles[a['y'] + dy][a['x'] + dx] == '.':
+            break
+    g.monsters = []
+    g.try_move(dx, dy)
+    g.try_move(-dx, -dy)
+    assert g.depth == BOSS_EVERY + 1 and g.amulets == 1, 'did not go deeper'
+    g.amulets = 2
+    s0 = g.score
+    assert g.escape() and g.escaped and g.score == 2 * s0, 'no multiplier'
 
 
 def test_score_table():
@@ -1944,8 +2004,9 @@ def run_tests():
         ('HP bar colour thresholds', test_hp_color),
         ('help screen fits the terminal', test_help_fits_screen),
         ('status bar fits at late-game numbers', test_status_fits_late_game),
-        ('final depth: amulet, lich, no stairs, win',
-         test_final_depth_and_win),
+        ('boss depths: amulet, lich, no stairs', test_boss_depths),
+        ('amulet opens stairs; escape multiplies',
+         test_amulet_opens_stairs_and_escape),
         ('high score table ordering and trim', test_score_table),
         ('same seed gives the same map', test_same_seed_same_map),
         ('score file load/save/corrupt', test_score_file_io),
@@ -1997,7 +2058,7 @@ def play(game, term):
     """Run turns until the run ends. Returns 'won', 'died' or 'quit'."""
     while True:
         term.render(game)
-        if game.won:
+        if game.escaped:
             return 'won'
         if game.hp <= 0:
             return 'died'
@@ -2016,6 +2077,9 @@ def play(game, term):
         if key == 'x':
             look_mode(game, term)
             continue
+        if key == 'e':
+            escape_prompt(game, term)
+            continue
         if key == 'o':
             options_menu(game, term)
             sys.stdout.write('\x1b[2J')
@@ -2029,8 +2093,23 @@ def play(game, term):
             acted = game.drink()
         elif key in WAIT_KEYS:
             acted = game.wait()
-        if acted and not game.won:   # taking the amulet ends the run at once
+        if acted:
             game.end_turn()
+
+
+def escape_prompt(game, term):
+    """Confirm, then escape. A stray e can't end a run."""
+    if game.amulets == 0:
+        game.escape()   # says you need an amulet
+        return
+    game.say("Escape with %d amulet%s? Score x%d (y/n)"
+             % (game.amulets, '' if game.amulets == 1 else 's', game.amulets),
+             'warn')
+    term.render(game)
+    if term.wait_key() == 'y':
+        game.escape()
+    else:
+        game.say("You stay in the depths.")
 
 
 def throw_prompt(game, term):
@@ -2085,7 +2164,8 @@ def look_mode(game, term):
 def game_over(game, term, outcome, seeded):
     """Record the run, show the summary. Returns True to play again."""
     if outcome == 'won':
-        cause = 'won with the amulet'
+        cause = 'escaped, %d amulet%s' % (
+            game.amulets, '' if game.amulets == 1 else 's')
         time.sleep(0.8)
     elif outcome == 'died':
         cause = 'killed by ' + with_article(game.killer or 'monster')
