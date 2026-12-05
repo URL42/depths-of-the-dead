@@ -29,6 +29,26 @@ VAULT_CHANCE = 0.4     # rolled per level (depth 2+, not a boss depth);
                        # some carves fail, so about 1 level in 3 has one
 GUARDIAN_HP = 1.5      # vault guardians have this much more HP than usual
 
+FLARE_RADIUS = 14
+BASH_DISTANCE = 2
+BASH_WALL_DMG = 2
+VANISH_TURNS = 3
+
+# Classes. None is a plain baseline (used by tests); the game always asks you
+# to pick one. ability: the `a` key; cooldown in turns.
+BASELINE = dict(name='Adventurer', hp=24, dmg=4, daggers=START_DAGGERS,
+                potions=0, fov=FOV_RADIUS, quiet=0, backstab=False,
+                ability=None, cooldown=0)
+CLASSES = {
+    'warrior': dict(BASELINE, name='Warrior', hp=30, dmg=5, daggers=1,
+                    potions=1, ability='bash', cooldown=8),
+    'rogue': dict(BASELINE, name='Rogue', hp=20, dmg=4, daggers=5,
+                  quiet=2, backstab=True, ability='vanish', cooldown=25),
+    'scout': dict(BASELINE, name='Scout', hp=22, dmg=4, daggers=2,
+                  fov=10, ability='flare', cooldown=15),
+}
+ABILITY_NAMES = {'bash': 'Shield Bash', 'vanish': 'Vanish', 'flare': 'Flare'}
+
 # Door tiles. Closed and locked doors block sight and movement.
 CLOSED, OPEN, LOCKED = '+', "'", '='
 
@@ -139,7 +159,9 @@ def potion_heal(max_hp):
 class Game:
     """All game rules. Deterministic given a seed. Contains zero I/O."""
 
-    def __init__(self, seed, settings=None):
+    def __init__(self, seed, settings=None, cls=None):
+        self.cls = cls
+        c = CLASSES[cls] if cls else BASELINE
         self.settings = dict(DEFAULT_SETTINGS)
         for k, v in (settings or {}).items():
             if valid_setting(k, v):
@@ -152,9 +174,17 @@ class Game:
         self.level = 1
         self.xp = 0
         self.xp_next = 10
-        self.max_hp = 24
-        self.hp = 24
-        self.p_dmg = 4
+        self.max_hp = c['hp']
+        self.hp = c['hp']
+        self.p_dmg = c['dmg']
+        self.fov_radius = c['fov']
+        self.quiet = c['quiet']        # monsters notice you this much closer
+        self.backstab = c['backstab']  # double damage to sleeping monsters
+        self.ability = c['ability']
+        self.ability_cooldown = c['cooldown']
+        self.ability_ready = 0         # turn from which `a` works again
+        self.hidden_until = 0          # Vanish: unseen while turns < this
+        self.flare_turn = -1           # Flare: big light on this turn
         self.score = 0
         self.kills = 0
         self.msgs = []
@@ -168,10 +198,10 @@ class Game:
         self.seen = set()
         self.rooms = []
         self.links = []      # (room index, room index) pairs joined by tunnels
-        self.potions = 0
+        self.potions = c['potions']
         self.keys = 0
         self.vault = set()   # floor tiles of this level's vault, if any
-        self.daggers = START_DAGGERS
+        self.daggers = c['daggers']
         self.turns = 0       # player turns taken; drives HP regen
         self.log = []        # notable events, for the run recap (plain data)
         self.in_danger = False   # under 20% HP: a close call is being logged
@@ -180,6 +210,8 @@ class Game:
         self.amulets = 0
         self.escaped = False   # the run ended by escaping (a win)
         self._gen_level()
+        if cls == 'scout':           # a scout knows the first level's layout
+            self._reveal_layout()
         self.say("Find the stairs '>'. Press ? for help, items and foes.")
 
     # ---- dungeon generation --------------------------------------------
@@ -486,7 +518,7 @@ class Game:
 
     def compute_fov(self):
         self.visible = set()
-        r = FOV_RADIUS
+        r = FLARE_RADIUS if self.turns == self.flare_turn else self.fov_radius
         for dy in range(-r, r + 1):
             for dx in range(-r, r + 1):
                 x, y = self.px + dx, self.py + dy
@@ -746,8 +778,72 @@ class Game:
         self.say("You close the door.")
         return True
 
+    # ---- class abilities (the `a` key) -----------------------------------
+
+    def ability_wait(self):
+        """Turns until the ability is ready (0 = ready)."""
+        return max(0, self.ability_ready - self.turns)
+
+    def use_ability(self, dx=0, dy=0):
+        """Use the class ability. Bash needs a direction. Returns True if it
+        used a turn (it then goes on cooldown)."""
+        self.flash = set()
+        if not self.ability:
+            self.say("You have no special ability.")
+            return False
+        if self.ability_wait():
+            self.say("%s isn't ready (%d more turns)."
+                     % (ABILITY_NAMES[self.ability], self.ability_wait()))
+            return False
+        used = {'bash': self._bash, 'vanish': self._vanish,
+                'flare': self._flare}[self.ability](dx, dy)
+        if used:
+            self.ability_ready = self.turns + self.ability_cooldown
+        return used
+
+    def _bash(self, dx, dy):
+        m = self.monster_at(self.px + dx, self.py + dy)
+        if m is None or (dx, dy) == (0, 0):
+            self.say("There's nothing there to bash.")
+            return False
+        slammed = False
+        for _ in range(BASH_DISTANCE):
+            nx, ny = m['x'] + dx, m['y'] + dy
+            if not (0 <= nx < W and 0 <= ny < H) or \
+                    self.tiles[ny][nx] in ('#', CLOSED, LOCKED):
+                slammed = True
+                break
+            if self.monster_at(nx, ny) is not None:
+                break
+            m['x'], m['y'] = nx, ny
+        m['stun'] = 1
+        m['aim'] = None
+        self.say("You shield-bash the %s!" % m['kind'], 'good')
+        if slammed:
+            self._hit_monster(m, BASH_WALL_DMG, 'It slams into the wall! You hurt')
+        else:
+            m['awake'], m['tx'], m['ty'], m['lost'] = True, self.px, self.py, 0
+            self.flash.add((m['x'], m['y']))
+        return True
+
+    def _vanish(self, dx, dy):
+        self.hidden_until = self.turns + 1 + VANISH_TURNS
+        for m in self.monsters:
+            m['tx'], m['ty'] = m['x'], m['y']   # lost you where they stand
+            m['aim'] = None
+        self.say("You melt into the shadows.", 'good')
+        return True
+
+    def _flare(self, dx, dy):
+        self.flare_turn = self.turns + 1   # the turn after this action
+        self.say("You light a flare. The dark pulls back.", 'good')
+        return True
+
     def _hit_monster(self, m, dmg, who='You hit'):
         """Player damage to m: flash, reveal, kill + XP, or a slime split."""
+        if self.backstab and not m['awake']:
+            dmg *= 2
+            who = 'You backstab'
         m['hp'] -= dmg
         self.flash.add((m['x'], m['y']))
         m['revealed_until'] = self.turns + 1   # a hit shade shows this turn
@@ -790,7 +886,7 @@ class Game:
         just hit."""
         if (m['x'], m['y']) not in self.visible:
             return False
-        if not m['hidden']:
+        if not m['hidden'] or self.turns == self.flare_turn:
             return True
         near = max(abs(self.px - m['x']), abs(self.py - m['y'])) <= 1
         return near or self.turns <= m['revealed_until']
@@ -938,7 +1034,10 @@ class Game:
 
     def _sees_player(self, m, radius):
         """Within radius and in line of sight. The line is traced from the
-        player, like FOV, so if you can see it, it can see you."""
+        player, like FOV, so if you can see it, it can see you. Nothing sees
+        you while Vanish lasts."""
+        if self.turns < self.hidden_until:
+            return False
         dx, dy = self.px - m['x'], self.py - m['y']
         return (dx * dx + dy * dy <= radius * radius
                 and self._los(self.px, self.py, m['x'], m['y']))
@@ -947,9 +1046,12 @@ class Game:
         for m in list(self.monsters):
             if m not in self.monsters:
                 continue
+            if m.get('stun'):              # Shield Bash: loses this turn
+                m['stun'] -= 1
+                continue
             if not m['awake']:
                 # Asleep: wakes only on *seeing* you within its wake radius.
-                if not self._sees_player(m, m['wake']):
+                if not self._sees_player(m, max(1, m['wake'] - self.quiet)):
                     continue
                 m['awake'] = True
                 m['lost'] = 0

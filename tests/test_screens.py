@@ -179,3 +179,40 @@ def test_render_recap_fits_with_long_highlights(capsys):
     rows = out.split('\n')
     assert len(rows) <= 30, 'recap screen is %d rows' % len(rows)
     assert 'and more in the saved file' in out
+
+
+def test_title_class_intro_screens_fit():
+    from depths.rules import CLASSES
+    from depths.screens import class_select_lines, intro_lines, title_lines
+    screens = [title_lines()] + [class_select_lines(i) for i in range(3)]
+    screens += [intro_lines(c) for c in CLASSES]
+    for lines in screens:
+        assert len(lines) + 1 <= NEED_ROWS, len(lines)
+        for line in lines:
+            assert len(line) + 1 <= W, 'too wide: %r' % line
+
+
+def test_scores_lines_with_class():
+    from depths.screens import scores_lines
+    big = {'score': 999999, 'depth': 99, 'level': 30, 'cls': 'warrior',
+           'cause': 'escaped, 12 amulets', 'date': '2026-12-05',
+           'seeded': True, 'custom': True}
+    lines = scores_lines([big, dict(big, cls=None)], rank=0)
+    assert all(len(line) <= W - 1 for line in lines), max(lines, key=len)
+    assert lines[1].startswith('>') and ' W ' in lines[1] and ' - ' in lines[2]
+    assert 'No runs yet' in scores_lines([])[1]
+
+
+def test_status_with_ability_fits():
+    import re
+
+    from depths.rules import Game
+    from depths.screens import status_lines
+    for cls in ('warrior', 'rogue', 'scout'):
+        g = Game(1, cls=cls)
+        g.depth, g.hp, g.max_hp, g.p_dmg = 99, 120, 120, 20
+        g.level, g.xp, g.xp_next, g.score = 12, 300, 360, 99999
+        g.ability_ready = g.turns + 25
+        for line in status_lines(g):
+            plain = re.sub(r'\x1b\[[0-9;]*m', '', line)
+            assert len(plain) <= W, plain

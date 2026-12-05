@@ -28,6 +28,17 @@ python3 game.py --seed 4242  # replay a specific dungeon
 Needs Python 3.9+ (standard library only) and a terminal of at least 64×30 with 256 colours. Works on
 macOS and Linux. Windows has a code path but hasn't been tested.
 
+## Classes
+
+The title screen leads to a class pick. All three are available from the
+start, and each has one ability on the `a` key with a cooldown.
+
+| Class | HP | Dmg | Start | Perk | Ability |
+| --- | --- | --- | --- | --- | --- |
+| Warrior | 30 | 5 | 1 dagger, 1 potion | none | **Shield Bash** (`a` + direction, every 8 turns): knock a foe 2 tiles back and stun it for a turn; +2 damage if it hits a wall |
+| Rogue | 20 | 4 | 5 daggers | quiet (noticed 2 tiles later); double damage to sleeping monsters | **Vanish** (every 25 turns): nothing can see you for 3 turns |
+| Scout | 22 | 4 | 2 daggers | sees 10 tiles instead of 8; knows depth 1's layout | **Flare** (every 15 turns): light radius 14 for a turn, shades included |
+
 ## Controls
 
 | Key | Action |
@@ -38,6 +49,7 @@ macOS and Linux. Windows has a code path but hasn't been tested.
 | `d` | drink a potion |
 | `t` + direction | throw a dagger |
 | `c` + direction | close an open door |
+| `a` | class ability (Shield Bash needs a direction) |
 | `x` | look around: move a cursor to inspect tiles (no turn) |
 | `m` | map overview: the whole level at half height (no turn) |
 | `o` | options |

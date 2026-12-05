@@ -9,6 +9,7 @@ import time
 
 from .rules import (
     BOSS_EVERY,
+    CLASSES,
     CLOSED,
     DEFAULT_SETTINGS,
     DIFFICULTY_SCALE,
@@ -173,11 +174,12 @@ def help_pages(g):
         'Move    hjkl or arrows, yubn diagonals. Walk into a foe to',
         '        attack it. Step onto > to go one depth deeper.',
         "Doors   + closed (walk in to open), ' open; c closes one.",
-        'Keys    . wait   d drink   t throw   x look   e escape',
+        'Keys    . wait  d drink  t throw  x look  e escape  a ability',
         '        c close door   m overview   o options   ? help   q quit',
         '',
-        'You     HP %d/%d   Dmg %d   Level %d   XP %d/%d'
-        % (g.hp, g.max_hp, g.p_dmg, g.level, g.xp, g.xp_next),
+        'You     %s. HP %d/%d   Dmg %d   Level %d   XP %d/%d'
+        % ((CLASSES[g.cls]['name'] if g.cls else 'Adventurer'), g.hp,
+           g.max_hp, g.p_dmg, g.level, g.xp, g.xp_next),
         '        Every hit you land does Dmg damage. Kills give XP.',
         '        Level up: +4 max HP, +1 Dmg and heals 10 HP.',
         ('        You regain 1 HP every %d turns.' % REGEN_TURNS
@@ -200,6 +202,9 @@ def help_pages(g):
         '',
         'Seed    %d  (replay this dungeon with --seed %d)' % (g.seed, g.seed),
     ]
+    if g.ability:
+        at = next(i for i, line in enumerate(page1) if line.startswith('Pack'))
+        page1.insert(at, '        ' + ABILITY_HELP[g.ability])
     page2 = [
         'DEPTHS OF THE DEAD: foes (2/2)               any key: back',
         '',
@@ -307,8 +312,9 @@ def recap_lines(g, cause, date):
         or ['nothing. Not one thing.']
     lines = [
         'DEPTHS OF THE DEAD: run recap',
-        '%s   seed %d%s' % (date, g.seed, '   (custom settings)'
-                            if g.custom else ''),
+        '%s   %s   seed %d%s' % (
+            CLASSES[g.cls]['name'] if g.cls else 'Adventurer', date, g.seed,
+            '   (custom settings)' if g.custom else ''),
         '',
         'Result   %s on depth %d' % (cause, g.depth),
         'Score    %d   Level %d   Turns %d   Kills %d'
@@ -336,6 +342,113 @@ def recap_lines(g, cause, date):
     return lines
 
 
+BANNER = [
+    r" ____  _____ ____ _____ _   _ ____ ",
+    r"|  _ \| ____|  _ \_   _| | | / ___|",
+    r"| | | |  _| | |_) || | | |_| \___ \ ",
+    r"| |_| | |___|  __/ | | |  _  |___) |",
+    r"|____/|_____|_|    |_| |_| |_|____/ ",
+    r"",
+    r"           ~ o f   t h e ~",
+    r"",
+    r"     ____  _____    _    ____  ",
+    r"    |  _ \| ____|  / \  |  _ \ ",
+    r"    | | | |  _|   / _ \ | | | |",
+    r"    | |_| | |___ / ___ \| |_| |",
+    r"    |____/|_____/_/   \_\____/ ",
+]
+BANNER_COLORS = [52, 88, 124, 160, 196, 0, 245, 0, 52, 88, 124, 160, 196]
+
+TITLE_MENU = [('n', 'New game'), ('h', 'High scores'), ('o', 'Options'),
+              ('q', 'Quit')]
+
+ABILITY_HELP = {
+    'bash': 'Shield Bash (a + direction): knock a foe 2 tiles back',
+    'vanish': 'Vanish (a): no monster can see you for 3 turns',
+    'flare': 'Flare (a): light radius 14 for a turn, shows shades',
+}
+
+CLASS_BLURBS = {
+    'warrior': ['Tough and hits hard. Starts with a potion.',
+                'Bash stuns a foe 1 turn; +2 dmg if it hits a wall.'],
+    'rogue': ['Quiet: monsters notice you 2 tiles later.',
+              'Double damage on sleeping monsters. 5 daggers.'],
+    'scout': ['Sees 10 tiles (others 8). Knows depth 1 by heart.',
+              'Flare lights everything nearby for one turn.'],
+}
+
+
+def title_lines():
+    """The title screen: banner, then the menu. Pure, so tested."""
+    width = max(len(b) for b in BANNER)
+    pad = ' ' * ((W - width) // 2)
+    lines = [''] + [pad + b for b in BANNER] + ['', '']
+    for key, label in TITLE_MENU:
+        lines.append(' ' * 24 + '%s  %s' % (key, label))
+    lines += ['', ' ' * 14 + 'a terminal roguelike. you will die.']
+    return lines
+
+
+def class_select_lines(cursor):
+    """Pick a class: name, stats, ability and two lines about each."""
+    lines = ['CHOOSE YOUR CLASS            j/k move, Enter picks, Esc back',
+             '']
+    for i, key in enumerate(CLASSES):
+        c = CLASSES[key]
+        mark = '>' if i == cursor else ' '
+        lines.append('%s %d  %-8s HP %d   Dmg %d   daggers %d%s'
+                     % (mark, i + 1, c['name'], c['hp'], c['dmg'],
+                        c['daggers'], '   potion 1' if c['potions'] else ''))
+        lines.append('      ' + ABILITY_HELP[c['ability']])
+        lines += ['      ' + t for t in CLASS_BLURBS[key]]
+        lines.append('')
+    return lines
+
+
+def intro_lines(cls):
+    """A short briefing before the first level."""
+    c = CLASSES[cls]
+    return [
+        'YOU ARE A %s.' % c['name'].upper(),
+        '',
+        'The dead have the run of these halls. Go down. Every 8th depth',
+        'a lich guards an Amulet: kill it, take the Amulet, then press',
+        'e to escape with your score multiplied, or keep descending',
+        'for another. Die with amulets and the multiplier dies too.',
+        '',
+        'Move with hjkl or the arrow keys (yubn for diagonals). Walk',
+        'into a monster to hit it. Monsters only notice you if they can',
+        'see you, so doors, corners and patience are your friends.',
+        '',
+        'Your ability:',
+        '  ' + ABILITY_HELP[c['ability']],
+        '',
+        '? shows all the rules, monsters and items at any time.',
+        '',
+        'Any key to descend.',
+    ]
+
+
+def scores_lines(table, rank=None):
+    """The top-10 table as plain lines (the caller colours the new row)."""
+    fmt = '  %2s  %5s  %5s  %3s  %1s  %-18s  %s'
+    lines = [fmt % ('#', 'Score', 'Depth', 'Lvl', 'C', 'Cause', 'Date')]
+    for i, e in enumerate(table):
+        line = fmt % (i + 1, e['score'], e['depth'], e['level'],
+                      (e.get('cls') or '-')[:1].upper(),
+                      str(e.get('cause', ''))[:18], e.get('date', ''))
+        marks = ('*' if e.get('seeded') else '') + \
+            ('+' if e.get('custom') else '')
+        if marks:
+            line += ' ' + marks
+        if i == rank:
+            line = '>' + line[1:]
+        lines.append(line)
+    if not table:
+        lines.append('  No runs yet. Go and die gloriously.')
+    return lines
+
+
 def status_lines(g):
     """The two status-bar lines (with colour codes). Pure, so widths are
     tested at late-game numbers."""
@@ -343,10 +456,12 @@ def status_lines(g):
     filled = max(0, min(bar_len, g.hp * bar_len // g.max_hp))
     bar = '#' * filled + '-' * (bar_len - filled)
     return [
-        ' Depth %d/%d   HP [%s%s\x1b[0m] %d/%d   Dmg %d'
+        ' Depth %d/%d   HP [%s%s\x1b[0m] %d/%d   Dmg %d%s'
         % (g.depth, next_boss_depth(g.depth), fg(hp_color(g.hp, g.max_hp)),
-           bar, g.hp,
-           g.max_hp, g.p_dmg),
+           bar, g.hp, g.max_hp, g.p_dmg,
+           '' if not g.ability else '   a ' + (
+               '%sready\x1b[0m' % fg(COL_MSG['good']) if not g.ability_wait()
+               else str(g.ability_wait()))),
         ' Level %d   XP %d/%d   Pack %s!%d %s)%d%s\x1b[0m   Score %d   ? help'
         % (g.level, g.xp, g.xp_next, fg(COL_ITEM['potion']), g.potions,
            fg(COL_ITEM['dagger']), g.daggers,
@@ -453,6 +568,16 @@ class Terminal:
         sys.stdout.write(''.join(out) + '\x1b[J')
         sys.stdout.flush()
 
+    def render_title(self):
+        out = ['\x1b[H\x1b[2J']
+        lines = title_lines()
+        for i, line in enumerate(lines):
+            b = i - 1                    # banner rows follow one blank line
+            col = BANNER_COLORS[b] if 0 <= b < len(BANNER) else COL_MSG['info']
+            out.append('%s%s\x1b[0m\n' % (fg(col) if col else '', line))
+        sys.stdout.write(''.join(out))
+        sys.stdout.flush()
+
     def render_help(self, lines):
         out = ['\x1b[H\x1b[2J\n']
         for line in lines:
@@ -506,17 +631,9 @@ class Terminal:
                    % (entry['score'], entry['level'], entry['kills'],
                       entry['seed'], marks))
         out.append('  Best runs\n')
-        fmt = '  %2s  %5s  %5s  %3s  %-18s  %s'
-        out.append(fmt % ('#', 'Score', 'Depth', 'Lvl', 'Cause', 'Date') + '\n')
-        for i, e in enumerate(table):
-            line = fmt % (i + 1, e['score'], e['depth'], e['level'],
-                          str(e.get('cause', ''))[:18], e.get('date', ''))
-            marks = ('*' if e.get('seeded') else '') + \
-                ('+' if e.get('custom') else '')
-            if marks:
-                line += ' ' + marks
-            if i == rank:   # mark with '>' in the margin; keeps it 64 wide
-                line = fg(COL_HIGHLIGHT) + '>' + line[1:] + '\x1b[0m'
+        for i, line in enumerate(scores_lines(table, rank)):
+            if rank is not None and i == rank + 1:
+                line = fg(COL_HIGHLIGHT) + line + '\x1b[0m'
             out.append(line + '\n')
         if rank is None:
             out.append("  This run didn't make the top %d.\n" % MAX_SCORES)

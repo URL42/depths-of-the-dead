@@ -9,17 +9,21 @@ import random
 import sys
 import time
 
-from .rules import SETTING_CHOICES, VIEW_H, Game, H, W, with_article
+from .rules import CLASSES, SETTING_CHOICES, VIEW_H, Game, H, W, with_article
 from .screens import (
     MOVES,
     OPTIONS,
     WAIT_KEYS,
     Terminal,
+    class_select_lines,
     help_pages,
+    intro_lines,
     options_lines,
     recap_lines,
+    scores_lines,
 )
 from .storage import (
+    load_scores,
     load_settings,
     make_entry,
     record_run,
@@ -82,7 +86,7 @@ def play(game, term):
             escape_prompt(game, term)
             continue
         if key == 'o':
-            options_menu(game, term)
+            options_menu(game.settings, term, game.set_setting)
             sys.stdout.write('\x1b[2J')
             continue
         acted = False
@@ -94,6 +98,8 @@ def play(game, term):
             acted = game.try_move(*MOVES[key])
         elif key == 'd':
             acted = game.drink()
+        elif key == 'a':
+            acted = ability_prompt(game, term)
         elif key in WAIT_KEYS:
             acted = game.wait()
         if acted:
@@ -126,6 +132,38 @@ def close_prompt(game, term):
     return False
 
 
+def ability_prompt(game, term):
+    """Use the class ability; Shield Bash asks for a direction first."""
+    if game.ability == 'bash' and not game.ability_wait():
+        game.say("Bash which way? Direction key, or any other key to cancel.")
+        term.render(game)
+        k = term.wait_key()
+        if k in MOVES:
+            return game.use_ability(*MOVES[k])
+        game.say("Never mind.")
+        return False
+    return game.use_ability()
+
+
+def choose_class(term):
+    """The class-select screen. Returns a class key, or None to go back."""
+    keys = list(CLASSES)
+    cursor = 0
+    while True:
+        term.render_help(class_select_lines(cursor))
+        k = term.wait_key()
+        if k in ('esc', 'q'):
+            return None
+        if k in ('j', 'down'):
+            cursor = (cursor + 1) % len(keys)
+        elif k in ('k', 'up'):
+            cursor = (cursor - 1) % len(keys)
+        elif k in ('1', '2', '3'):
+            cursor = int(k) - 1
+        elif k in ('\n', '\r', ' '):
+            return keys[cursor]
+
+
 def throw_prompt(game, term):
     """Ask for a direction and throw. Returns True if a turn was used."""
     if game.daggers == 0:
@@ -140,11 +178,12 @@ def throw_prompt(game, term):
     return False
 
 
-def options_menu(game, term):
-    """Change settings; each change applies now and is saved."""
+def options_menu(settings, term, apply=None):
+    """Change settings; each change is saved. In a game, `apply` (the
+    game's set_setting) makes it take effect at once."""
     cursor = 0
     while True:
-        term.render_options(options_lines(game.settings, cursor))
+        term.render_options(options_lines(settings, cursor))
         k = term.wait_key()
         if k in ('o', 'q', 'esc'):
             return
@@ -156,9 +195,12 @@ def options_menu(game, term):
             key = OPTIONS[cursor][0]
             choices = SETTING_CHOICES[key]
             step = -1 if k in ('h', 'left') else 1
-            i = choices.index(game.settings[key])
-            game.set_setting(key, choices[(i + step) % len(choices)])
-            save_settings(game.settings)
+            new = choices[(choices.index(settings[key]) + step) % len(choices)]
+            if apply:
+                apply(key, new)
+            else:
+                settings[key] = new
+            save_settings(settings)
 
 
 def look_mode(game, term):
@@ -236,15 +278,37 @@ def main():
     settings = load_settings()
     term = Terminal()
     try:
-        while True:
-            seed = args.seed if seeded else random.randrange(1, 10 ** 6)
-            game = Game(seed, settings)
-            settings = game.settings   # options changed in-game carry over
-            sys.stdout.write('\x1b[?25l\x1b[2J')
-            sys.stdout.flush()
-            outcome = play(game, term)
-            if not game_over(game, term, outcome, seeded):
+        while True:                      # the title screen
+            term.render_title()
+            k = term.wait_key()
+            if k in ('q', 'esc'):
                 return
+            if k == 'h':
+                term.render_help(['HIGH SCORES', '']
+                                 + scores_lines(load_scores())
+                                 + ['', '* seeded  + custom settings',
+                                    '', 'Any key returns.'])
+                term.wait_key()
+                continue
+            if k == 'o':
+                options_menu(settings, term)
+                continue
+            if k != 'n':
+                continue
+            cls = choose_class(term)
+            if cls is None:
+                continue
+            term.render_help(intro_lines(cls))
+            term.wait_key()
+            while True:                  # runs; r on the game-over screen repeats
+                seed = args.seed if seeded else random.randrange(1, 10 ** 6)
+                game = Game(seed, settings, cls)
+                settings = game.settings   # options changed in-game carry over
+                sys.stdout.write('\x1b[?25l\x1b[2J')
+                sys.stdout.flush()
+                outcome = play(game, term)
+                if not game_over(game, term, outcome, seeded):
+                    break
     except KeyboardInterrupt:
         pass
     finally:

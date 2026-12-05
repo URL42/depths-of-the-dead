@@ -916,3 +916,107 @@ def test_archer_aiming_then_adjacent_melees():
     g.monsters_turn()
     assert g.hp == hp0 - a['dmg'] and a['aim'] is None
     assert g.msgs[-1][0].startswith('The archer hits'), 'should melee'
+
+
+# ---- classes and abilities -------------------------------------------------
+
+def _class_game(cls):
+    g = Game(1, cls=cls)
+    g.tiles = [['#'] * len(g.tiles[0]) for _ in g.tiles]
+    g.monsters, g.items, g.msgs = [], [], []
+    for y in range(8, 13):
+        _carve_row(g, y, 1, 20)
+    g.px, g.py = 5, 10
+    g.compute_fov()
+    return g
+
+
+def test_class_stats():
+    from depths.rules import CLASSES
+    for key, c in CLASSES.items():
+        g = Game(1, cls=key)
+        assert (g.max_hp, g.hp, g.p_dmg, g.daggers, g.potions) == \
+            (c['hp'], c['hp'], c['dmg'], c['daggers'], c['potions'])
+        assert g.ability == c['ability'] and g.ability_wait() == 0
+    plain = Game(1)
+    assert plain.ability is None and plain.use_ability() is False
+
+
+def test_rogue_backstab_and_quiet():
+    g = _class_game('rogue')
+    m = g._make_monster('orc', 6, 10)
+    m['hp'] = 100
+    g.monsters.append(m)
+    g.try_move(1, 0)                       # asleep: double damage
+    assert m['hp'] == 100 - 2 * g.p_dmg and 'backstab' in g.msgs[-1][0]
+    g.try_move(1, 0)                       # now awake: normal damage
+    assert m['hp'] == 100 - 3 * g.p_dmg
+    # quiet: an orc (wake 6) 5 tiles away notices a warrior, not a rogue
+    for cls, woke in (('warrior', True), ('rogue', False)):
+        g = _class_game(cls)
+        o = g._make_monster('orc', 10, 10)
+        g.monsters.append(o)
+        g.monsters_turn()
+        assert o['awake'] is woke, cls
+
+
+def test_scout_sight_and_first_level():
+    g = Game(2, cls='scout')
+    plain = Game(2)
+    assert len(g.visible) > len(plain.visible), 'scout should see farther'
+    assert g.stairs in g.seen, 'scout should know depth 1'
+    assert plain.stairs not in plain.seen
+
+
+def test_warrior_bash():
+    g = _class_game('warrior')
+    m = g._make_monster('orc', 6, 10)
+    m['hp'] = 50
+    g.monsters.append(m)
+    assert g.use_ability(1, 0) is True
+    assert (m['x'], m['y']) == (8, 10) and m['stun'] == 1 and m['hp'] == 50
+    assert g.ability_wait() == 8, 'bash should go on cooldown'
+    assert g.use_ability(1, 0) is False, 'used bash on cooldown'
+    hp0 = g.hp
+    g.monsters_turn()                      # stunned: loses its turn
+    assert (m['x'], m['y']) == (8, 10) and g.hp == hp0
+    # into a wall: shoved 1, slams, +2 damage
+    g = _class_game('warrior')
+    w = g._make_monster('orc', 19, 10)
+    w['hp'] = 50
+    g.monsters.append(w)
+    g.px = 18
+    g.use_ability(1, 0)
+    assert (w['x'], w['y']) == (20, 10) and w['hp'] == 48, (w['x'], w['hp'])
+    g = _class_game('warrior')
+    assert g.use_ability(1, 0) is False, 'bashed thin air'
+    assert g.ability_wait() == 0, 'a failed bash should not cost the cooldown'
+
+
+def test_rogue_vanish():
+    g = _class_game('rogue')
+    o = g._make_monster('orc', 9, 10)
+    o['awake'], o['tx'], o['ty'], o['slow'] = True, 5, 10, False
+    g.monsters.append(o)
+    assert g.use_ability() is True and g.ability_wait() == 25
+    for _ in range(3):
+        g.end_turn()
+        assert (o['tx'], o['ty']) != (g.px, g.py), 'saw you while vanished'
+    for _ in range(3):
+        g.end_turn()
+    assert (o['tx'], o['ty']) == (g.px, g.py) or not o['awake'], \
+        'vanish never wore off'
+
+
+def test_scout_flare():
+    g = _class_game('scout')
+    s = g._make_monster('shade', 13, 10)    # hidden, 8 away
+    g.monsters.append(s)
+    g.compute_fov()
+    assert not g.can_see_monster(s)
+    assert g.use_ability() is True
+    g.end_turn()
+    assert g.can_see_monster(s), 'flare should show shades'
+    assert any(abs(x - g.px) > 10 for x, _ in g.visible), 'flare radius'
+    g.end_turn()
+    assert not g.can_see_monster(s) and g.ability_wait() > 0

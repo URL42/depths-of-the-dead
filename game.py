@@ -12,6 +12,8 @@ Controls:
   d                                               : drink a potion
   t then a direction                              : throw a dagger
   x                                               : look around (no turn)
+  a                                               : class ability
+  c then a direction                              : close a door
   o                                               : options (fog, difficulty...)
   e                                               : escape (needs an amulet)
   m                                               : map overview (no turn)
