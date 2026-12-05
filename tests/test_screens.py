@@ -216,3 +216,12 @@ def test_status_with_ability_fits():
         for line in status_lines(g):
             plain = re.sub(r'\x1b\[[0-9;]*m', '', line)
             assert len(plain) <= W, plain
+
+
+def test_slot_lines_fit():
+    from depths.screens import slot_lines
+    big = {'name': 'Warrior', 'depth': 99, 'level': 30, 'score': 9999999,
+           'date': '2026-12-05 23:59'}
+    lines = slot_lines([big, None, 'unreadable'], 'SAVE AND QUIT: pick a slot')
+    assert all(len(line) + 1 <= W for line in lines), max(lines, key=len)
+    assert 'empty' in lines[3] and 'unreadable' in lines[4]

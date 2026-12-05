@@ -9,7 +9,17 @@ import random
 import sys
 import time
 
-from .rules import CLASSES, SETTING_CHOICES, VIEW_H, Game, H, W, with_article
+from .rules import (
+    CLASSES,
+    SETTING_CHOICES,
+    VIEW_H,
+    Game,
+    H,
+    W,
+    game_from_dict,
+    game_to_dict,
+    with_article,
+)
 from .screens import (
     MOVES,
     OPTIONS,
@@ -21,14 +31,19 @@ from .screens import (
     options_lines,
     recap_lines,
     scores_lines,
+    slot_lines,
 )
 from .storage import (
+    delete_slot,
     load_scores,
     load_settings,
     make_entry,
+    read_slot,
     record_run,
     save_recap,
     save_settings,
+    slot_summaries,
+    write_slot,
 )
 
 # ----------------------------------------------------------------------------
@@ -55,8 +70,9 @@ def terminal_problem():
     return None
 
 
-def play(game, term):
-    """Run turns until the run ends. Returns 'won', 'died' or 'quit'."""
+def play(game, term, seeded=False):
+    """Run turns until the run ends. Returns 'won', 'died', 'quit' or
+    'saved'."""
     while True:
         term.render(game)
         if game.escaped:
@@ -68,7 +84,17 @@ def play(game, term):
             time.sleep(0.03)
             continue
         if key == 'q':
-            return 'quit'
+            game.say("s save & quit   q quit, no save   other: keep playing",
+                     'warn')
+            term.render(game)
+            k = term.wait_key()
+            if k == 'q':
+                return 'quit'
+            if k == 's' and save_menu(game, term, seeded):
+                return 'saved'
+            sys.stdout.write('\x1b[2J')
+            game.say("Back into the dark.")
+            continue
         if key == '?':
             for page in help_pages(game):
                 term.render_help(page)
@@ -130,6 +156,51 @@ def close_prompt(game, term):
         return game.close_door(*MOVES[k])
     game.say("Never mind.")
     return False
+
+
+def save_menu(game, term, seeded):
+    """Pick a slot and save. True if saved (the run then ends for now)."""
+    while True:
+        term.render_help(slot_lines(slot_summaries(),
+                                    'SAVE AND QUIT: pick a slot'))
+        k = term.wait_key()
+        if k in ('esc', 'q'):
+            return False
+        if k in ('1', '2', '3'):
+            summary = {'name': CLASSES[game.cls]['name'] if game.cls
+                       else 'Adventurer', 'depth': game.depth,
+                       'level': game.level, 'score': game.score,
+                       'date': time.strftime('%Y-%m-%d %H:%M')}
+            error = write_slot(int(k), {'state': game_to_dict(game),
+                                        'seeded': seeded}, summary)
+            if error:
+                game.say("Couldn't save: %s" % error[:40], 'hurt')
+                return False
+            return True
+
+
+def continue_menu(term):
+    """Pick a saved game. Loading consumes the slot. Returns (game, seeded)
+    or None."""
+    while True:
+        summaries = slot_summaries()
+        term.render_help(slot_lines(summaries, 'CONTINUE: pick a saved game'))
+        k = term.wait_key()
+        if k in ('esc', 'q'):
+            return None
+        if k not in ('1', '2', '3') or not isinstance(summaries[int(k) - 1],
+                                                      dict):
+            continue
+        n = int(k)
+        try:
+            data = read_slot(n)
+            game = game_from_dict(data['state'])
+            seeded = bool(data.get('seeded'))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue                     # shows as unreadable; never crashes
+        delete_slot(n)                   # consumed: no reloading a bad fight
+        game.say("Welcome back. The dead remember you.", 'warn')
+        return game, seeded
 
 
 def ability_prompt(game, term):
@@ -252,6 +323,24 @@ def game_over(game, term, outcome, seeded):
     return term.wait_key(allowed={'r', 'q'}) == 'r'
 
 
+def run_games(term, args, settings, cls, game=None, seeded=False):
+    """Play runs until the player stops (r on the game-over screen plays
+    again with the same class). Starts with `game` if given (a loaded
+    save). Returns the settings, which options may have changed."""
+    while True:
+        if game is None:
+            seeded = args.seed is not None
+            seed = args.seed if seeded else random.randrange(1, 10 ** 6)
+            game = Game(seed, settings, cls)
+        settings = game.settings       # options changed in-game carry over
+        sys.stdout.write('\x1b[?25l\x1b[2J')
+        sys.stdout.flush()
+        outcome = play(game, term, seeded)
+        if outcome == 'saved' or not game_over(game, term, outcome, seeded):
+            return settings
+        game = None
+
+
 def seed_arg(text):
     """argparse type: random seeds are 1..999999, and the status line is
     sized for that, so --seed is held to the same range."""
@@ -274,7 +363,6 @@ def main():
     if problem:
         sys.exit('Depths of the Dead ' + problem)
 
-    seeded = args.seed is not None
     settings = load_settings()
     term = Terminal()
     try:
@@ -293,6 +381,13 @@ def main():
             if k == 'o':
                 options_menu(settings, term)
                 continue
+            if k == 'c':
+                loaded = continue_menu(term)
+                if loaded:
+                    game, was_seeded = loaded
+                    settings = run_games(term, args, settings, game.cls,
+                                         game, was_seeded)
+                continue
             if k != 'n':
                 continue
             cls = choose_class(term)
@@ -300,15 +395,7 @@ def main():
                 continue
             term.render_help(intro_lines(cls))
             term.wait_key()
-            while True:                  # runs; r on the game-over screen repeats
-                seed = args.seed if seeded else random.randrange(1, 10 ** 6)
-                game = Game(seed, settings, cls)
-                settings = game.settings   # options changed in-game carry over
-                sys.stdout.write('\x1b[?25l\x1b[2J')
-                sys.stdout.flush()
-                outcome = play(game, term)
-                if not game_over(game, term, outcome, seeded):
-                    break
+            settings = run_games(term, args, settings, cls)
     except KeyboardInterrupt:
         pass
     finally:

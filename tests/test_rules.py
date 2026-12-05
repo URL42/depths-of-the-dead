@@ -1020,3 +1020,37 @@ def test_scout_flare():
     assert any(abs(x - g.px) > 10 for x, _ in g.visible), 'flare radius'
     g.end_turn()
     assert not g.can_see_monster(s) and g.ability_wait() > 0
+
+
+# ---- saves -----------------------------------------------------------------
+
+def test_save_round_trip_is_exact():
+    import json
+
+    from depths.rules import game_from_dict, game_to_dict
+    g = Game(5, cls='rogue')
+    for _ in range(40):
+        g.end_turn()
+    g.log_event('vault')
+    data = json.loads(json.dumps(game_to_dict(g)))   # through real JSON
+    g2 = game_from_dict(data)
+    def strip(game):
+        return {k: v for k, v in game.__dict__.items() if k != 'rng'}
+
+    assert strip(g2) == strip(g), 'state changed in the round trip'
+    assert type(g2.seen) is set and type(g2.spawn) is tuple
+    # the loaded game continues exactly like the original
+    for game in (g, g2):
+        for _ in range(25):
+            game.end_turn()
+    assert strip(g2) == strip(g), 'loaded game diverged'
+
+
+def test_bad_saves_are_rejected():
+    import pytest
+
+    from depths.rules import game_from_dict, game_to_dict
+    good = game_to_dict(Game(1))
+    for bad in (None, {}, dict(good, version=999), {'version': 1, 'game': 3}):
+        with pytest.raises(ValueError):
+            game_from_dict(bad)

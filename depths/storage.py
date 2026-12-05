@@ -148,3 +148,58 @@ def save_recap(lines, seed, path_dir=None):
     except OSError as e:
         return path, str(e)
     return path, None
+
+
+SAVE_SLOTS = 3
+
+
+def saves_dir():
+    return os.path.join(os.path.expanduser('~'), '.depths_saves')
+
+
+def slot_path(n, path_dir=None):
+    return os.path.join(path_dir or saves_dir(), 'slot%d.json' % n)
+
+
+def write_slot(n, data, summary, path_dir=None):
+    """Save a game to slot n (1-3), atomically. Returns an error or None."""
+    path = slot_path(n, path_dir)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + '.tmp', 'w', encoding='utf-8') as f:
+            json.dump({'summary': summary, 'save': data}, f)
+        os.replace(path + '.tmp', path)
+    except OSError as e:
+        return str(e)
+    return None
+
+
+def slot_summaries(path_dir=None):
+    """For each slot: its summary dict, None if empty, or 'unreadable'."""
+    out = []
+    for n in range(1, SAVE_SLOTS + 1):
+        try:
+            with open(slot_path(n, path_dir), encoding='utf-8') as f:
+                summary = json.load(f)['summary']
+            if not isinstance(summary, dict):
+                raise ValueError
+            out.append(summary)
+        except FileNotFoundError:
+            out.append(None)
+        except (OSError, ValueError, KeyError, TypeError):
+            out.append('unreadable')
+    return out
+
+
+def read_slot(n, path_dir=None):
+    """The saved game data in slot n. Raises OSError/ValueError if it
+    can't be read. Doesn't delete it: see delete_slot."""
+    with open(slot_path(n, path_dir), encoding='utf-8') as f:
+        return json.load(f)['save']
+
+
+def delete_slot(n, path_dir=None):
+    try:
+        os.remove(slot_path(n, path_dir))
+    except FileNotFoundError:
+        pass

@@ -55,7 +55,7 @@ start, and each has one ability on the `a` key with a cooldown.
 | `o` | options |
 | `e` | escape (needs an amulet; asks first) |
 | `?` | help: your stats, items, and monster stats at this depth |
-| `q` | quit (the run is still scored) |
+| `q` | quit: then `s` saves and quits, `q` quits for good (scored) |
 
 Step onto `>` to go one depth deeper. Monsters get tougher each depth.
 
@@ -120,6 +120,14 @@ twice the monsters per depth, so new runs earn about twice the XP and score.
 
 The game-over screen (win, death or quit) shows your top 10 runs. Press `r`
 to play again. Scores are saved to `~/.depths_scores.json`. Runs started with `--seed` are marked.
+
+## Saving
+
+Press `q` during a run, then `s`, and pick one of three slots to save and quit.
+**Continue** on the title screen lists the slots. Loading a save uses it up,
+and dying never leaves one behind: it's still permadeath, so you can't reload
+after a bad fight. Saves live in `~/.depths_saves/`. A saved run isn't
+scored until it really ends.
 
 ## Run recaps
 

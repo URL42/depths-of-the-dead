@@ -359,8 +359,8 @@ BANNER = [
 ]
 BANNER_COLORS = [52, 88, 124, 160, 196, 0, 245, 0, 52, 88, 124, 160, 196]
 
-TITLE_MENU = [('n', 'New game'), ('h', 'High scores'), ('o', 'Options'),
-              ('q', 'Quit')]
+TITLE_MENU = [('n', 'New game'), ('c', 'Continue a saved game'),
+              ('h', 'High scores'), ('o', 'Options'), ('q', 'Quit')]
 
 ABILITY_HELP = {
     'bash': 'Shield Bash (a + direction): knock a foe 2 tiles back',
@@ -427,6 +427,23 @@ def intro_lines(cls):
         '',
         'Any key to descend.',
     ]
+
+
+def slot_lines(summaries, heading):
+    """The three save slots: what's in each, or empty/unreadable."""
+    lines = [heading, '']
+    for n, sm in enumerate(summaries, 1):
+        if sm is None:
+            text = 'empty'
+        elif sm == 'unreadable':
+            text = 'unreadable (damaged, or from another version)'
+        else:
+            text = '%s, depth %d, level %d, score %d, %s' % (
+                sm.get('name', '?'), sm.get('depth', 0), sm.get('level', 0),
+                sm.get('score', 0), sm.get('date', ''))
+        lines.append('  %d  %s' % (n, text[:W - 8]))
+    lines += ['', '1, 2 or 3 picks a slot. Esc goes back.']
+    return lines
 
 
 def scores_lines(table, rank=None):

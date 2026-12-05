@@ -1094,6 +1094,60 @@ class Game:
         self.compute_fov()
 
 
+SAVE_VERSION = 1
+
+
+def _encode(v):
+    """JSON-safe copy: sets and tuples become tagged lists (JSON has
+    neither), everything else is copied as is."""
+    if isinstance(v, set):
+        return {'__set__': [_encode(x) for x in sorted(v)]}
+    if isinstance(v, tuple):
+        return {'__tuple__': [_encode(x) for x in v]}
+    if isinstance(v, list):
+        return [_encode(x) for x in v]
+    if isinstance(v, dict):
+        assert all(isinstance(k, str) for k in v), 'save dict keys must be str'
+        return {k: _encode(x) for k, x in v.items()}
+    return v
+
+
+def _decode(v):
+    if isinstance(v, dict):
+        if set(v) == {'__set__'}:
+            return {_decode(x) for x in v['__set__']}
+        if set(v) == {'__tuple__'}:
+            return tuple(_decode(x) for x in v['__tuple__'])
+        return {k: _decode(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_decode(x) for x in v]
+    return v
+
+
+def game_to_dict(g):
+    """The whole game as JSON-safe data, random-number state included, so a
+    loaded game carries on exactly as it would have."""
+    state = {k: v for k, v in g.__dict__.items() if k != 'rng'}
+    state['rng'] = g.rng.getstate()
+    return {'version': SAVE_VERSION, 'game': _encode(state)}
+
+
+def game_from_dict(data):
+    """Rebuild a Game from game_to_dict's output. Raises ValueError if the
+    data is from another save version or doesn't look like a game."""
+    if not isinstance(data, dict) or data.get('version') != SAVE_VERSION:
+        raise ValueError('incompatible save')
+    state = _decode(data['game'])
+    if not isinstance(state, dict) or 'tiles' not in state:
+        raise ValueError('not a saved game')
+    g = Game.__new__(Game)
+    rng_state = state.pop('rng')
+    g.__dict__.update(state)
+    g.rng = random.Random()
+    g.rng.setstate(rng_state)
+    return g
+
+
 def plural(noun, n):
     if n == 1:
         return noun

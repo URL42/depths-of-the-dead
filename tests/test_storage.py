@@ -87,3 +87,26 @@ def test_save_recap_goes_to_home():
     assert path.endswith('-42.txt')
     with open(path) as f:
         assert f.read() == 'line one\nline two\n'
+
+
+def test_save_slots():
+    import os
+
+    from depths.storage import (
+        delete_slot,
+        read_slot,
+        saves_dir,
+        slot_summaries,
+        write_slot,
+    )
+    assert slot_summaries() == [None, None, None]
+    assert write_slot(2, {'x': 1}, {'name': 'Rogue', 'depth': 3}) is None
+    assert slot_summaries() == [None, {'name': 'Rogue', 'depth': 3}, None]
+    assert read_slot(2) == {'x': 1}
+    with open(os.path.join(saves_dir(), 'slot3.json'), 'w') as f:
+        f.write('{broken')
+    assert slot_summaries()[2] == 'unreadable'
+    delete_slot(2)
+    delete_slot(1)                       # deleting an empty slot is fine
+    assert slot_summaries()[:2] == [None, None]
+    assert saves_dir().startswith(os.environ['HOME'])
