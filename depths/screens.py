@@ -91,7 +91,7 @@ def camera_top(focus_y):
 def overview_lines(g):
     """The whole map squeezed into VIEW_H rows, two map rows per line.
     Shows what tile_glyph would (seen tiles, or walls with fog off), with
-    priority @ > stairs > floor > wall. Pure, so tested."""
+    priority @ > stairs > door > floor > wall. Pure, so tested."""
     rank = {'@': 5, '>': 4, '+': 3, '.': 2, '#': 1, ' ': 0}
     lines = []
     for sy in range(VIEW_H):
@@ -172,6 +172,7 @@ def help_pages(g):
         % BOSS_EVERY,
         'Move    hjkl or arrows, yubn diagonals. Walk into a foe to',
         '        attack it. Step onto > to go one depth deeper.',
+        "Doors   + closed (walk in to open), ' open; c closes one.",
         'Keys    . wait   d drink   t throw   x look   e escape',
         '        c close door   m overview   o options   ? help   q quit',
         '',
@@ -284,14 +285,16 @@ NEED_RECAP_ROWS = 24   # recap lines shown; + blank, 2 footer lines, margin
 def recap_lines(g, cause, date):
     """The run recap as plain text lines (at most RECAP_WIDTH wide), built
     from Game.log. The screen shows it; storage saves it to a file. Pure."""
-    def wrap(prefix, text):
+    def wrap(prefix, parts):
+        """Join parts with ', ', breaking lines only between parts."""
         out, line = [], prefix
-        for word in text.split():
+        for i, part in enumerate(parts):
+            part += ',' if i < len(parts) - 1 else ''
             sep = '' if line == prefix or line.isspace() else ' '
-            if len(line) + len(sep) + len(word) > RECAP_WIDTH:
+            if len(line) + len(sep) + len(part) > RECAP_WIDTH:
                 out.append(line)
                 line, sep = ' ' * len(prefix), ''
-            line += sep + word
+            line += sep + part
         out.append(line)
         return out
 
@@ -300,19 +303,18 @@ def recap_lines(g, cause, date):
         if e['what'] == 'kill':
             kills[e['kind']] = kills.get(e['kind'], 0) + 1
     order = sorted(kills, key=lambda k: (-kills[k], k))
-    kill_text = ', '.join('%d %s' % (kills[k], plural(k, kills[k]))
-                          for k in order) or 'nothing. Not one thing.'
-    deepest = max([g.depth] + [e['depth'] for e in g.log])
+    kill_parts = ['%d %s' % (kills[k], plural(k, kills[k])) for k in order] \
+        or ['nothing. Not one thing.']
     lines = [
         'DEPTHS OF THE DEAD: run recap',
         '%s   seed %d%s' % (date, g.seed, '   (custom settings)'
                             if g.custom else ''),
         '',
         'Result   %s on depth %d' % (cause, g.depth),
-        'Score    %d   Level %d   Turns %d   Deepest %d'
-        % (g.score, g.level, g.turns, deepest),
+        'Score    %d   Level %d   Turns %d   Kills %d'
+        % (g.score, g.level, g.turns, g.kills),
     ]
-    lines += wrap('Kills    ', '(%d) %s' % (g.kills, kill_text))
+    lines += wrap('Killed   ', kill_parts)
     lines += ['', 'Highlights']
     seen_kinds = set()
     highlights = []

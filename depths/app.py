@@ -175,6 +175,14 @@ def look_mode(game, term):
             return
 
 
+def tidy_path(path):
+    """~/... for paths under your home folder, the full path otherwise."""
+    home = os.path.expanduser('~')
+    if path.startswith(home + os.sep):
+        return '~' + path[len(home):]
+    return path
+
+
 def game_over(game, term, outcome, seeded):
     """Record the run, show the summary. Returns True to play again."""
     if outcome == 'won':
@@ -194,7 +202,7 @@ def game_over(game, term, outcome, seeded):
     path, recap_error = save_recap(lines, game.seed)
     term.drain()
     footer = ['Could not save the recap: %s' % recap_error if recap_error
-              else 'Saved to ~/%s' % os.path.relpath(path, os.path.expanduser('~')),
+              else 'Saved to %s' % tidy_path(path),
               'Any key: high scores']
     term.render_recap(lines, footer)
     term.wait_key()

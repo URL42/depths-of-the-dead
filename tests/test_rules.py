@@ -728,22 +728,43 @@ def test_monsters_and_doors():
     assert g.tiles[10][5] == CLOSED and rat['x'] == 6, 'a rat opened a door'
     g.monsters = []
     orc = g._make_monster('orc', 6, 10)
-    orc['awake'], orc['tx'], orc['ty'], orc['slow'] = True, 2, 10, False
+    orc['awake'], orc['tx'], orc['ty'] = True, 2, 10
+    orc['tick'] = True          # a slow orc: this turn is a moving turn
     g.monsters.append(orc)
     g.monsters_turn()
-    assert g.tiles[10][5] == OPEN and orc['x'] == 6, \
-        'opening the door should be the whole move'
-    g.monsters_turn()
-    assert orc['x'] == 5, 'orc did not walk through the open door'
+    assert g.tiles[10][5] == OPEN and orc['x'] == 5, \
+        'monster should barge through: open the door and step into it'
+    g.px, g.py = 4, 10
+    assert g.close_door(1, 0) is False, 'closed a door on a monster'
 
 
-def _vault_levels(seeds=range(1, 61), depths=(2, 3, 5, 7)):
+def test_door_cannot_hold_a_monster_off():
+    # the exploit the review found: close, it opens, close again, forever
+    from depths.rules import CLOSED
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 4, 10
+    g.tiles[10][5] = CLOSED
+    w = g._make_monster('wraith', 6, 10)
+    w['awake'], w['tx'], w['ty'], w['fast'] = True, 4, 10, 0.0
+    g.monsters.append(w)
+    hp0 = g.hp
+    for _ in range(6):
+        g.close_door(1, 0)
+        g.monsters_turn()
+    assert g.hp < hp0, 'held a wraith off with a door'
+
+
+def _vault_levels(seeds=range(1, 401)):
+    # One depth per seed: levels from the same seed share a random sequence,
+    # so they'd roll alike and skew the vault rate.
+    depths = (2, 3, 4, 5, 6, 7, 9, 10)
     for seed in seeds:
-        for depth in depths:
-            g = Game(seed)
-            g.depth = depth
-            g._gen_level()
-            yield seed, depth, g
+        depth = depths[seed % len(depths)]
+        g = Game(seed)
+        g.depth = depth
+        g._gen_level()
+        yield seed, depth, g
 
 
 def test_vaults():
@@ -778,7 +799,7 @@ def test_vaults():
             assert m['max_hp'] > monster_stats(m['kind'], depth)[0], \
                 'guardian not tougher than usual'
         assert all(MONSTER_TYPES[m['kind']].get('boss') is None for m in guards)
-    assert 0.15 < with_vault / total < 0.5, \
+    assert 0.28 < with_vault / total < 0.42, \
         'vault rate %d/%d' % (with_vault, total)
     for seed in range(1, 21):           # never on depth 1 or a boss depth
         for depth in (1, 8, 16):
@@ -794,7 +815,9 @@ def test_unlock_wakes_guardians_and_key_rules():
     door = next((x, y) for y in range(len(g.tiles)) for x in range(len(g.tiles[0]))
                 if g.tiles[y][x] == LOCKED)
     assert g._unlock(*door) is False and g.tiles[door[1]][door[0]] == LOCKED
-    assert 'Find its key' in g.describe(*door) or door not in g.visible
+    g.visible.add(door)
+    g.seen.add(door)
+    assert 'Find its key' in g.describe(*door)
     key = next(it for it in g.items if it['kind'] == 'key')
     g.px, g.py = key['x'], key['y']
     g.check_pickup()
@@ -818,10 +841,10 @@ def test_doors_are_placed_in_one_wide_gaps():
             for x in range(len(g.tiles[0])):
                 if g.tiles[y][x] in (CLOSED, OPEN):
                     doors += 1
-                    walls = [g.tiles[y + dy][x + dx] == '#'
-                             for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))]
-                    assert sum(walls) >= 2, 'door with no walls beside it'
-    assert doors > 20, 'too few doors in 20 levels: %d' % doors
+                    ew = g.tiles[y][x - 1] == '#' and g.tiles[y][x + 1] == '#'
+                    ns = g.tiles[y - 1][x] == '#' and g.tiles[y + 1][x] == '#'
+                    assert ew or ns, 'door without walls on opposite sides'
+    assert 100 < doors < 600, 'door count over 20 levels: %d' % doors
 
 
 # ---- event log -------------------------------------------------------------
@@ -847,3 +870,49 @@ def test_event_log():
     assert [e['what'] for e in g.log].count('close_call') == 2, 'did not re-arm'
     assert plural('rat', 1) == 'rat' and plural('lich', 2) == 'liches'
     assert plural('orc', 3) == 'orcs'
+
+
+def test_log_hooks_fire_from_real_actions():
+    from depths.rules import BOSS_EVERY, LOCKED
+    g = Game(3)
+    g.gain_xp(g.xp_next)
+    assert g.log[-1]['what'] == 'level'
+    sx, sy = g.stairs
+    g.monsters = []
+    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        if g.tiles[sy + dy][sx + dx] == '.':
+            break
+    g.px, g.py = sx + dx, sy + dy
+    g.try_move(-dx, -dy)
+    assert g.log[-1]['what'] == 'depth' and g.log[-1]['depth'] == 2
+    g = next(g for _, _, g in _vault_levels() if g.vault)
+    door = next((x, y) for y in range(len(g.tiles))
+                for x in range(len(g.tiles[0])) if g.tiles[y][x] == LOCKED)
+    g.keys = 1
+    g._unlock(*door)
+    assert g.log[-1]['what'] == 'vault'
+    g = Game(4)
+    g.depth = BOSS_EVERY
+    g._gen_level()
+    g.monsters = []
+    a = next(it for it in g.items if it['kind'] == 'amulet')
+    g.px, g.py = a['x'], a['y']
+    g.check_pickup()
+    assert g.log[-1] == dict(turn=g.turns, depth=BOSS_EVERY, what='amulet',
+                             count=1)
+
+
+def test_archer_aiming_then_adjacent_melees():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    a = g._make_monster('archer', 6, 10)
+    a['awake'] = True
+    g.monsters.append(a)
+    g.monsters_turn()                     # aims
+    assert a['aim']
+    g.px = 5                              # you close in
+    hp0 = g.hp
+    g.monsters_turn()
+    assert g.hp == hp0 - a['dmg'] and a['aim'] is None
+    assert g.msgs[-1][0].startswith('The archer hits'), 'should melee'

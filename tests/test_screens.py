@@ -164,3 +164,18 @@ def test_recap_lines():
                  'first vampire kill'):
         assert want in text, want
     assert 'first rat kill' not in text, 'rats are not a highlight'
+
+
+def test_render_recap_fits_with_long_highlights(capsys):
+    from depths.screens import Terminal, recap_lines
+    g = _blank_game()
+    for d in range(1, 60):
+        g.depth = d
+        g.log_event('close_call', hp=2)
+    lines = recap_lines(g, 'killed by a vampire', '2026-12-05')
+    assert len(lines) > 40
+    Terminal.render_recap(None, lines, ['Saved to ~/x.txt', 'Any key'])
+    out = capsys.readouterr().out
+    rows = out.split('\n')
+    assert len(rows) <= 30, 'recap screen is %d rows' % len(rows)
+    assert 'and more in the saved file' in out

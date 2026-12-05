@@ -24,8 +24,9 @@ SPLIT_MIN_HP = 4       # slimes left with less than this don't split
 START_DAGGERS = 2
 MAX_DAGGERS = 5
 THROW_RANGE = 6
-DOOR_CHANCE = 0.6      # chance a 1-wide room entrance gets a door
-VAULT_CHANCE = 0.34    # chance a level (depth 2+, not a boss depth) has a vault
+DOOR_CHANCE = 0.35     # chance a 1-wide room entrance gets a door
+VAULT_CHANCE = 0.4     # rolled per level (depth 2+, not a boss depth);
+                       # some carves fail, so about 1 level in 3 has one
 GUARDIAN_HP = 1.5      # vault guardians have this much more HP than usual
 
 # Door tiles. Closed and locked doors block sight and movement.
@@ -369,7 +370,6 @@ class Game:
         for x, y in spots[n_items:n_items + n_guards]:
             m = self._make_monster(self._pick_kind(), x, y)
             m['hp'] = m['max_hp'] = int(m['max_hp'] * GUARDIAN_HP)
-            m['guardian'] = True
             self.monsters.append(m)
             occupied.add((x, y))
         reach = self.flood_reachable(through_locked=False)
@@ -414,8 +414,8 @@ class Game:
                 'splits': base.get('splits', False),
                 'ranged': base.get('ranged', 0),
                 'hidden': base.get('hidden', False),
-                'revealed_until': -1,
-                'aim': None}         # archers: the line they'll fire along   # hidden monsters show up to this turn
+                'revealed_until': -1,   # hidden monsters show up to this turn
+                'aim': None}         # archers: the line they'll fire along
 
     # ---- queries ---------------------------------------------------------
 
@@ -827,7 +827,10 @@ class Game:
             return True
         if (0 <= nx < W and 0 <= ny < H and self.tiles[ny][nx] == CLOSED
                 and not MONSTER_TYPES[m['kind']].get('no_doors')):
-            self.tiles[ny][nx] = OPEN   # opening the door is its whole move
+            # It barges through: opens the door and steps into the doorway in
+            # one move, so you can't hold a door shut against it forever.
+            self.tiles[ny][nx] = OPEN
+            m['x'], m['y'] = nx, ny
             return True
         if self._can_walk_to(m, dx, dy):
             m['x'], m['y'] = nx, ny
