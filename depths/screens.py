@@ -52,11 +52,11 @@ COL_FLOOR_VIS = 241   # (kept for reference; lit tiles use the ramps below)
 # Your light fades with distance: lit walls and floor step down these ramps
 # from right next to you (first) to the edge of your sight (last), then to
 # the *_MEM colours once you've walked away.
-WALL_RAMP = [146, 103, 60, 60]     # pale lavender -> dusky purple
-FLOOR_RAMP = [246, 243, 240, 239]  # light grey -> dim grey
-COL_FLOOR_MEM = 237
+WALL_RAMP = [243, 241, 239, 238]   # walls stay dark; light lifts them a bit
+FLOOR_RAMP = [245, 243, 241, 239]  # floor a touch brighter than walls
+COL_FLOOR_MEM = 236
 COL_WALL_VIS = 103
-COL_WALL_MEM = 238
+COL_WALL_MEM = 235
 COL_STAIR_VIS = 226
 COL_STAIR_MEM = 100
 COL_DOOR_VIS = 137
