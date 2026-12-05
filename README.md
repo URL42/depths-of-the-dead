@@ -39,6 +39,7 @@ macOS and Linux. Windows has a code path but hasn't been tested.
 | `d` | drink a potion |
 | `t` + direction | throw a dagger |
 | `x` | look around: move a cursor to inspect tiles (no turn) |
+| `m` | map overview: the whole level at half height (no turn) |
 | `o` | options |
 | `e` | escape (needs an amulet; asks first) |
 | `?` | help: your stats, items, and monster stats at this depth |
@@ -66,6 +67,7 @@ drawn dim. You regain 1 HP every 5 turns.
 | `W` | wraith | hits hard, sometimes moves twice |
 | `a` | archer | shoots from up to 5 tiles away |
 | `S` | shade | invisible until it's next to you |
+| `V` | vampire | below depth 8; each bite heals it |
 | `L` | lich | every 8 depths; binds the Amulet until it's destroyed |
 
 ## Items

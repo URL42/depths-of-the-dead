@@ -70,6 +70,9 @@ MONSTER_TYPES = {
     # hidden: you only see it when it's next to you, or just after a hit.
     'shade':  dict(glyph='S', hp=10, dmg=5, xp=16, wake=5, flee=False,
                    fast=0.0,  slow=False, hidden=True),
+    # drain: each bite heals it by the damage dealt (up to max HP).
+    'vampire': dict(glyph='V', hp=16, dmg=5, xp=30, wake=8, flee=False,
+                    fast=0.0,  slow=False, drain=True),
     # boss: never in the random spawn pool; placed only on boss depths.
     'lich':   dict(glyph='L', hp=30, dmg=5, xp=100, wake=10, flee=False,
                    fast=0.0,  slow=False, boss=True),
@@ -120,6 +123,8 @@ def kinds_at(depth):
         kinds += ['shade']
     if depth >= 5:
         kinds += ['wraith', 'archer', 'shade']
+    if depth > BOSS_EVERY:   # below the first lich
+        kinds += ['vampire', 'vampire']
     return kinds
 
 
@@ -653,6 +658,11 @@ class Game:
         self.killer = m['kind']
         self.flash.add((self.px, self.py))
         self.say("The %s %s you for %d." % (m['kind'], verb, m['dmg']), 'hurt')
+        if MONSTER_TYPES[m['kind']].get('drain') and m['hp'] < m['max_hp']:
+            healed = min(m['dmg'], m['max_hp'] - m['hp'])
+            m['hp'] += healed
+            self.say("The %s drinks your blood (+%d HP)." % (m['kind'], healed),
+                     'warn')
 
     def _can_walk_to(self, m, dx, dy):
         nx, ny = m['x'] + dx, m['y'] + dy
@@ -801,7 +811,7 @@ COL_STAIR_VIS = 226
 COL_STAIR_MEM = 100
 COL_PLAYER = 230
 COL_MON = {'rat': 173, 'orc': 208, 'wraith': 51, 'lich': 135,
-           'slime': 70, 'archer': 179, 'shade': 99}
+           'slime': 70, 'archer': 179, 'shade': 99, 'vampire': 125}
 COL_ITEM = {'potion': 196, 'whetstone': 250, 'charm': 201, 'amulet': 226,
             'dagger': 252, 'scroll': 229}
 COL_HP_OK = 71
@@ -961,6 +971,8 @@ def help_pages(g):
             notes.append('shoots up to %d tiles' % base['ranged'])
         if base.get('hidden'):
             notes.append('unseen until adjacent')
+        if base.get('drain'):
+            notes.append('heals by biting you')
         page2.append('        %s  %-8s %3d  %3d  %s'
                      % (base['glyph'], kind, hp, dmg, ', '.join(notes)))
     in_view = ['%s %d/%d' % (m['kind'], m['hp'], m['max_hp'])
@@ -1847,6 +1859,25 @@ def test_bigger_levels_scale():
     assert len(g.monsters) == min(3 + 1, 9) * AREA_SCALE, len(g.monsters)
 
 
+def test_vampire():
+    assert all('vampire' not in kinds_at(d) for d in range(1, BOSS_EVERY + 1))
+    assert 'vampire' in kinds_at(BOSS_EVERY + 1)
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    v = g._make_monster('vampire', 3, 10)
+    v['awake'] = True
+    g.monsters.append(v)
+    v['hp'] = v['max_hp'] - 2
+    hp0 = g.hp
+    g.monsters_turn()
+    assert g.hp == hp0 - v['dmg'], 'vampire did not bite'
+    assert v['hp'] == v['max_hp'], 'drain should heal, capped at max HP'
+    v['hp'] = 1
+    g.monsters_turn()
+    assert v['hp'] == 1 + v['dmg'], 'drain healed the wrong amount'
+
+
 def test_regen():
     g = _blank_game()
     _carve_row(g, 10, 1, 5)
@@ -2077,6 +2108,7 @@ def run_tests():
         ('camera follows and clamps', test_camera_top),
         ('map overview', test_overview),
         ('levels scale with the bigger map', test_bigger_levels_scale),
+        ('vampires: depth 9+, life drain', test_vampire),
         ('slow orcs move every other turn', test_slow_orc),
         ('slimes split on non-lethal hits', test_slime_splits),
         ('archers shoot only with line of sight',
