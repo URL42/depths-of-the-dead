@@ -262,17 +262,24 @@ def test_camera_recentres_on_a_new_level(capsys):
     capsys.readouterr()
 
 
-def test_light_fades_with_distance():
-    from depths.screens import COL_WALL_MEM, FLOOR_RAMP, WALL_RAMP, light_level
+def test_light_stops_short_of_sight():
+    from depths.screens import (
+        COL_FLOOR_MEM,
+        COL_FLOOR_VIS,
+        COL_WALL_MEM,
+        COL_WALL_VIS,
+        LIGHT_SHORTFALL,
+    )
     g = _blank_game()
     _carve_row(g, 10, 1, 30)
     g.px, g.py = 2, 10
     g.compute_fov()
-    levels = [light_level(g, x, 10) for x in range(2, 11)]
-    assert levels == sorted(levels) and levels[0] == 0 and levels[-1] == 3
-    assert tile_glyph(g, 3, 10)[1] == FLOOR_RAMP[0], 'next to you: brightest'
-    assert tile_glyph(g, 3, 9)[1] == WALL_RAMP[0]
-    assert tile_glyph(g, 10, 10)[1] == FLOOR_RAMP[3], 'edge of the light'
+    reach = g.fov_radius - LIGHT_SHORTFALL
+    assert tile_glyph(g, 3, 9)[1] == COL_WALL_VIS, 'lit wall: flat bright'
+    assert tile_glyph(g, 2 + reach, 10)[1] == COL_FLOOR_VIS
+    edge = (2 + reach + 1, 10)                # seen, but past the light
+    assert edge in g.visible
+    assert tile_glyph(g, *edge)[1] == COL_FLOOR_MEM
     g.px = 20                                 # walk away: it's remembered
     g.compute_fov()
     assert tile_glyph(g, 3, 9)[1] == COL_WALL_MEM
@@ -308,7 +315,5 @@ def test_map_scroll_drawing():
 
 
 def test_lit_walls_stand_out():
-    from depths.screens import COL_WALL_MEM, WALL_RAMP
-    # the light should clearly lift walls (256-colour greys: 232 black .. 255)
-    assert all(c - COL_WALL_MEM >= 6 for c in WALL_RAMP), 'lit walls too dim'
-    assert WALL_RAMP == sorted(WALL_RAMP, reverse=True)
+    from depths.screens import COL_WALL_MEM, COL_WALL_VIS
+    assert COL_WALL_VIS == 183 and COL_WALL_MEM == 239

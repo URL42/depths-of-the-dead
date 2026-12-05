@@ -48,15 +48,15 @@ MOVES = {
 }
 WAIT_KEYS = {'.', ' ', '5'}
 
-COL_FLOOR_VIS = 241   # (kept for reference; lit tiles use the ramps below)
-# Your light fades with distance: lit walls and floor step down these ramps
-# from right next to you (first) to the edge of your sight (last), then to
-# the *_MEM colours once you've walked away.
-WALL_RAMP = [248, 246, 244, 242]   # dark walls light up grey as you approach
-FLOOR_RAMP = [246, 245, 244, 243]  # floor dots, like the original's 243
+# Walls and floor within your light are drawn flat and
+# bright, everything else dim from memory.
+COL_WALL_VIS = 183    # lavender: walls your light falls on
+COL_FLOOR_VIS = 243   # the original's lit floor dot
 COL_FLOOR_MEM = 237
-COL_WALL_VIS = 103
-COL_WALL_MEM = 236
+COL_WALL_MEM = 239    # dark grey: walls out of your light
+# Your light stops this many tiles short of your sight radius. Beyond it you
+# still see monsters and items, but walls and floor stay dark.
+LIGHT_SHORTFALL = 2
 COL_STAIR_VIS = 226
 COL_STAIR_MEM = 100
 COL_DOOR_VIS = 137
@@ -142,12 +142,12 @@ def aim_tiles(g):
     return out & g.visible
 
 
-def light_level(g, x, y):
-    """0 (brightest, next to you) .. 3 (the edge of your light), by distance
-    as a share of your current sight radius (a Flare counts)."""
+def in_light(g, x, y):
+    """Whether (x, y) is close enough to be lit: your sight radius (a Flare
+    counts) minus LIGHT_SHORTFALL."""
     radius = 14 if g.turns == g.flare_turn else g.fov_radius
-    d = ((x - g.px) ** 2 + (y - g.py) ** 2) ** 0.5
-    return min(3, int(4 * d / (radius + 1)))
+    reach = radius - LIGHT_SHORTFALL
+    return (x - g.px) ** 2 + (y - g.py) ** 2 <= reach * reach
 
 
 def _remembered(t):
@@ -197,7 +197,7 @@ def tile_glyph(g, x, y):
     t = g.tiles[y][x]
     if t == '#':
         ch = '#'
-        col = WALL_RAMP[light_level(g, x, y)] if vis else COL_WALL_MEM
+        col = COL_WALL_VIS if vis and in_light(g, x, y) else COL_WALL_MEM
     elif t == '>':
         ch, col = '>', COL_STAIR_VIS if vis else COL_STAIR_MEM
     elif t in (CLOSED, LOCKED):
@@ -208,7 +208,8 @@ def tile_glyph(g, x, y):
         ch, col = "'", COL_DOOR_VIS if vis else COL_DOOR_MEM
     else:
         ch = '.'
-        col = FLOOR_RAMP[light_level(g, x, y)] if vis else COL_FLOOR_MEM
+        col = (COL_FLOOR_VIS if vis and in_light(g, x, y)
+               else COL_FLOOR_MEM)
     if not vis:
         return _scroll_overlay(g, x, y, ch, col)
     if vis:
