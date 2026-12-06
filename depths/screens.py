@@ -8,11 +8,15 @@ import sys
 import time
 
 from .rules import (
+    BASH_DISTANCE,
     BOSS_EVERY,
     CLASSES,
     CLOSED,
     DEFAULT_SETTINGS,
+    DETECT_TURNS,
     DIFFICULTY_SCALE,
+    FLARE_RADIUS,
+    FOV_RADIUS,
     ITEM_TYPES,
     LOCKED,
     LOSE_TRACK_TURNS,
@@ -22,6 +26,7 @@ from .rules import (
     OPEN,
     REGEN_TURNS,
     THROW_RANGE,
+    VANISH_TURNS,
     VIEW_H,
     H,
     W,
@@ -48,8 +53,8 @@ MOVES = {
 }
 WAIT_KEYS = {'.', ' ', '5'}
 
-# Walls and floor within your light are drawn flat and
-# bright, everything else dim from memory.
+# Walls and floor within your light are drawn bright, everything else dim
+# from memory.
 COL_WALL_VIS = 147    # lavender: walls your light falls on
 COL_FLOOR_VIS = 243   # the original's lit floor dot
 COL_FLOOR_MEM = 237
@@ -145,7 +150,7 @@ def aim_tiles(g):
 def in_light(g, x, y):
     """Whether (x, y) is close enough to be lit: your sight radius (a Flare
     counts) minus LIGHT_SHORTFALL."""
-    radius = 14 if g.turns == g.flare_turn else g.fov_radius
+    radius = FLARE_RADIUS if g.turns == g.flare_turn else g.fov_radius
     reach = radius - LIGHT_SHORTFALL
     return (x - g.px) ** 2 + (y - g.py) ** 2 <= reach * reach
 
@@ -212,16 +217,15 @@ def tile_glyph(g, x, y):
                else COL_FLOOR_MEM)
     if not vis:
         return _scroll_overlay(g, x, y, ch, col)
-    if vis:
-        it = g.item_at(x, y)
-        if it is not None and t != '>':   # stairs stay visible under items
-            ch, col = ITEM_TYPES[it['kind']], COL_ITEM[it['kind']]
-        m = g.monster_at(x, y)
-        if m is not None and g.can_see_monster(m):
-            ch = m['glyph']
-            col = COL_MON[m['kind']] if m['awake'] else COL_MON_ASLEEP
-        if (x, y) == (g.px, g.py):
-            ch, col = '@', COL_PLAYER
+    it = g.item_at(x, y)
+    if it is not None and t != '>':   # stairs stay visible under items
+        ch, col = ITEM_TYPES[it['kind']], COL_ITEM[it['kind']]
+    m = g.monster_at(x, y)
+    if m is not None and g.can_see_monster(m):
+        ch = m['glyph']
+        col = COL_MON[m['kind']] if m['awake'] else COL_MON_ASLEEP
+    if (x, y) == (g.px, g.py):
+        ch, col = '@', COL_PLAYER
     return ch, col
 
 
@@ -259,7 +263,8 @@ def help_pages(g):
         '        )  dagger     t + direction throws it %d tiles for'
         % THROW_RANGE,
         '                      your Dmg; walk over it to pick it up',
-        '        ?  map scroll: walls and loot, monsters for 20 turns',
+        '        ?  map scroll: walls and loot, monsters for %d turns'
+        % DETECT_TURNS,
         "        -  key        opens one locked area (gold +) this level",
         '        "  amulet     every %d depths; take it, then e escapes'
         % BOSS_EVERY,
@@ -431,9 +436,12 @@ TITLE_MENU = [('n', 'New game'), ('c', 'Continue a saved game'),
               ('h', 'High scores'), ('o', 'Options'), ('q', 'Quit')]
 
 ABILITY_HELP = {
-    'bash': 'Shield Bash (a + direction): knock a foe 2 tiles back',
-    'vanish': 'Vanish (a): monsters forget you; unseen for 3 turns',
-    'flare': 'Flare (a): light radius 14 for a turn, shows shades',
+    'bash': 'Shield Bash (a + direction): knock a foe %d tiles back'
+            % BASH_DISTANCE,
+    'vanish': 'Vanish (a): monsters forget you; unseen for %d turns'
+              % VANISH_TURNS,
+    'flare': 'Flare (a): light radius %d for a turn, shows shades'
+             % FLARE_RADIUS,
 }
 
 CLASS_BLURBS = {
@@ -441,7 +449,8 @@ CLASS_BLURBS = {
                 'Bash stuns a foe 1 turn; +2 dmg if it hits a wall.'],
     'rogue': ['Quiet: monsters notice you 2 tiles later.',
               'Double damage on sleeping monsters. 5 daggers.'],
-    'scout': ['Sees 10 tiles (others 8). Knows depth 1 by heart.',
+    'scout': ['Sees %d tiles (others %d). Knows depth 1 by heart.'
+              % (CLASSES['scout']['fov'], FOV_RADIUS),
               'Flare lights everything nearby for one turn.'],
 }
 
@@ -703,9 +712,6 @@ class Terminal:
                    % (fg(COL_MSG['info']), g.depth))
         sys.stdout.write(''.join(out) + '\x1b[J')
         sys.stdout.flush()
-
-    def render_options(self, lines):
-        self.render_help(lines)
 
     def render_recap(self, lines, footer):
         """footer: a list of short lines shown under the recap."""

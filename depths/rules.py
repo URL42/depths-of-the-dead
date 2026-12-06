@@ -106,12 +106,23 @@ SETTING_CHOICES = {'fog': [True, False],
                    'narrator': [True, False]}
 # Only these change the game itself, so only these mark a run as custom.
 GAMEPLAY_SETTINGS = ('fog', 'difficulty', 'slow_orcs', 'regen')
+DIFFICULTY_SCALE = {'easy': 0.75, 'normal': 1.0, 'hard': 1.25}
+
+# What look mode says about each item.
+ITEM_LOOK = {
+    'potion': "A potion: heals %d HP.",
+    'whetstone': "A whetstone: +1 Dmg, permanent.",
+    'charm': "A charm: +2 max HP, permanent.",
+    'dagger': "A dagger: t throws it.",
+    'scroll': "A map scroll: maps the walls, loot and monsters.",
+    'key': "A key: opens a locked door on this level.",
+    'amulet': "The Amulet! Take it, then e escapes or go deeper.",
+}
 
 
 def is_custom(settings):
     return any(settings.get(k, DEFAULT_SETTINGS[k]) != DEFAULT_SETTINGS[k]
                for k in GAMEPLAY_SETTINGS)
-DIFFICULTY_SCALE = {'easy': 0.75, 'normal': 1.0, 'hard': 1.25}
 
 
 def blocks_sight(t):
@@ -751,7 +762,10 @@ class Game:
         before = self.hp
         self.hp = min(self.max_hp, self.hp + potion_heal(self.max_hp))
         self.say("You drink a potion. +%d HP." % (self.hp - before), 'good')
-        self.check_pickup()   # a slot just freed: grab a potion underfoot
+        for it in self.items:   # a slot just freed: grab a potion underfoot
+            if it['kind'] == 'potion' and (it['x'], it['y']) == (self.px, self.py):
+                self._pickup(it)
+                break
         return True
 
     def throw(self, dx, dy):
@@ -785,39 +799,43 @@ class Game:
         return True
 
     def describe(self, x, y):
-        """One line about a tile, for look mode. Only says what you know."""
+        """One line about a tile, for look mode. Only says what you know:
+        what you see, what you remember, and what a map scroll showed."""
         if (x, y) == (self.px, self.py):
             return "You. HP %d/%d, Dmg %d." % (self.hp, self.max_hp, self.p_dmg)
-        if (x, y) not in self.seen:
-            if not self.settings['fog'] and self.tiles[y][x] == '#':
-                return "A wall (remembered)."
-            return "Unexplored."
-        if (x, y) in self.visible:
+        t = self.tiles[y][x]
+        vis = (x, y) in self.visible
+        if vis:
             m = self.monster_at(x, y)
             if m is not None and self.can_see_monster(m):
                 return "%s, %d/%d HP, hits for %d, %s." % (
                     with_article(m['kind']).capitalize(), m['hp'],
                     m['max_hp'], m['dmg'],
                     'awake' if m['awake'] else 'asleep')
-            it = self.item_at(x, y)
-            if it is not None:
-                on = ' (on the stairs)' if self.tiles[y][x] == '>' else ''
-                return {
-                    'potion': "A potion: heals %d HP." % potion_heal(self.max_hp),
-                    'whetstone': "A whetstone: +1 Dmg, permanent.",
-                    'charm': "A charm: +2 max HP, permanent.",
-                    'dagger': "A dagger: t throws it.",
-                    'scroll': "A map scroll: maps the walls, loot and monsters.",
-                    'key': "A key: opens a locked door on this level.",
-                    'amulet': "The Amulet! Take it, then e escapes or go deeper.",
-                }[it['kind']][:-1] + on + '.'
-        t = self.tiles[y][x]
+        elif self.turns <= self.detect_until:
+            m = self.monster_at(x, y)
+            if m is not None and not m['hidden']:
+                return "%s (the map scroll)." % with_article(
+                    m['kind']).capitalize()
+        it = self.item_at(x, y)
+        if it is not None and (vis or ((x, y) in self.known_items
+                                       and t != '>')):
+            text = ITEM_LOOK[it['kind']]
+            if it['kind'] == 'potion':
+                text %= potion_heal(self.max_hp)
+            on = ' (on the stairs)' if t == '>' else ''
+            far = '' if vis else ' (the map scroll)'
+            return text[:-1] + on + far + '.'
+        known = (x, y) in self.seen or (x, y) in self.mapped or \
+            (not self.settings['fog'] and t == '#')
+        if not known:
+            return "Unexplored."
         what = {'#': "A wall.", '>': "Stairs down.",
                 CLOSED: "A closed door.", OPEN: "An open door.",
                 LOCKED: ("A locked door; your key fits." if self.keys
                          else "A locked door. Find a key on this level.")
                 }.get(t, "Floor.")
-        return what if (x, y) in self.visible else what[:-1] + " (remembered)."
+        return what if vis else what[:-1] + " (remembered)."
 
     def wait(self):
         """Skip a turn. Returns True (waiting always uses the turn)."""

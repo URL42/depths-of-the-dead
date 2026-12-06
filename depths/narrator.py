@@ -361,9 +361,6 @@ class Narrator:
                                           rules=rules, question=question),
                     LONG_TOKENS, LONG_CHARS)
 
-    def canned_eulogy(self, rng=random):
-        return canned_eulogy(self.prompts, rng)
-
 
 REQUIRED = {'system': {}, 'quip': {'event': '', 'player': ''},
             'level': {'depth': 1, 'feeling': ''}, 'eulogy': {'recap': ''},

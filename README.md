@@ -1,6 +1,6 @@
 # Depths of the Dead
 
-A small terminal roguelike in one Python file, standard library only. Fight
+A small terminal roguelike in Python, standard library only. Fight
 your way down through procedurally generated depths. Every 8th depth a lich
 guards an Amulet: take it, then escape with your score multiplied, or push
 deeper for the next one. Permadeath.
@@ -12,10 +12,10 @@ deeper for the next one. Permadeath.
 ##.......#@......##        ######
 ##########.......##        ######
 
-You hit the rat for 4 (2/6 left).
+You hit the rat for 5 (1/6 left).
 
- Depth 1/8   HP [############] 24/24   Dmg 4
- Level 1   XP 0/10   Pack !0 )2   Score 0   ? help
+ Depth 1/8   HP [############] 30/30   Dmg 5   a ready
+ W  Level 1   XP 0/10   Pack !1 )1   Score 0   ? help
 ```
 
 ## Run
@@ -25,8 +25,8 @@ python3 game.py              # new random dungeon
 python3 game.py --seed 4242  # replay a specific dungeon
 ```
 
-Needs Python 3.9+ (standard library only) and a terminal of at least 64×30 with 256 colours. Works on
-macOS and Linux. Windows has a code path but hasn't been tested.
+Needs Python 3.9+ (standard library only) and a terminal of at least 64×30
+with 256 colours. Works on macOS and Linux. Windows has a code path but hasn't been tested.
 
 ## Classes
 
@@ -77,7 +77,10 @@ you open it. Each locked area has a key (`-`) somewhere on the same level,
 reachable without another key. Any key fits any lock on its level, and one
 key opens every door of a room. Locks never cut you off from the stairs.
 
-Monsters only notice you if they can see you, and they give up after a few
+You carry a light: walls and floor near you are lit (walls turn lavender),
+and it reaches a little less far than you can see, so monsters at the edge
+of your sight stand out against the dark. Monsters only notice you if they
+can see you, and they give up after a few
 turns out of sight, so you can back away from a fight. Sleeping monsters are
 drawn dim. You regain 1 HP every 5 turns.
 
@@ -126,7 +129,8 @@ twice the monsters per depth, so new runs earn about twice the XP and score.
 ## High scores
 
 The game-over screen (win, death or quit) shows your top 10 runs. Press `r`
-to play again. Scores are saved to `~/.depths_scores.json`. Runs started with `--seed` are marked.
+to play again. Scores are saved to `~/.depths_scores.json`. Runs started
+with `--seed` are marked `*`.
 
 ## Saving
 
@@ -134,8 +138,8 @@ Press `q` during a run, then `s`, and pick one of three slots to save and quit.
 **Continue** on the title screen lists the slots. Loading a save uses it up,
 and dying never leaves one behind: it's still permadeath, so you can't reload
 after a bad fight. Saves live in `~/.depths_saves/`. A saved run isn't
-scored until it really ends. Saves from before locked rooms were added
-(December 2026) show as "from another version" and can't be loaded.
+scored until it really ends. A save made by an older version of the game
+shows as "unreadable" and can't be loaded.
 
 ## The narrator: the Dungeon AI (optional)
 
@@ -183,7 +187,7 @@ close calls, lich lairs, amulets). It's also saved as a text file in
 | `game.py` | entry point |
 | `depths/rules.py` | the game rules: generation, monsters, combat, FOV. No I/O, so it's easy to test |
 | `depths/screens.py` | drawing and keyboard input |
-| `depths/storage.py` | the score and settings files |
+| `depths/storage.py` | files: scores, settings, save slots and recaps |
 | `depths/app.py` | the main loop, menus and prompts |
 | `depths/narrator.py` | the optional LLM narrator; prompts in `depths/prompts/` |
 | `tests/` | pytest tests |

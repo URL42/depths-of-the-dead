@@ -359,7 +359,7 @@ def options_menu(settings, term, apply=None, notes=None):
     game's set_setting) makes it take effect at once."""
     cursor = 0
     while True:
-        term.render_options(options_lines(settings, cursor, notes))
+        term.render_help(options_lines(settings, cursor, notes))
         k = term.wait_key()
         if k in ('o', 'q', 'esc'):
             return

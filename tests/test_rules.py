@@ -349,6 +349,37 @@ def test_describe():
     assert g.describe(3, 10) == 'Floor (remembered).'
 
 
+def test_describe_matches_map_scroll():
+    """Look mode says what a map scroll drew, not 'Unexplored.'"""
+    from depths.rules import DETECT_TURNS
+    g = _blank_game()
+    _carve_row(g, 10, 1, 40)
+    g.px, g.py = 2, 10
+    g.monsters.append(g._make_monster('orc', 35, 10))
+    g.items.append({'kind': 'charm', 'x': 37, 'y': 10})
+    g.compute_fov()
+    assert g.describe(36, 9) == 'Unexplored.'
+    g._reveal_layout(detect=True)
+    assert g.describe(36, 9) == 'A wall (remembered).'
+    assert g.describe(36, 10) == 'Unexplored.', 'floor stays unexplored'
+    assert g.describe(35, 10) == 'An orc (the map scroll).'
+    assert g.describe(37, 10).endswith('(the map scroll).')
+    g.turns += DETECT_TURNS + 1
+    assert g.describe(35, 10) == 'Unexplored.', 'detection wore off'
+
+
+def test_drink_on_bound_amulet_no_repeat_warning():
+    g = _blank_game()
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    g.monsters.append(g._make_monster('lich', 10, 10))
+    g.items.append({'kind': 'amulet', 'x': 2, 'y': 10})
+    g.potions, g.hp = 1, 5
+    g.msgs = []
+    assert g.drink()
+    assert not any('bound' in t for t, _ in g.msgs)
+
+
 def test_hit_wakes_monster():
     g = _blank_game()
     _carve_row(g, 10, 1, 20)
