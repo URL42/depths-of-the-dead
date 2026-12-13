@@ -260,9 +260,9 @@ def help_pages(g):
         % potion_heal(g.max_hp),
         '        /  whetstone  +1 Dmg, permanent',
         '        *  charm      +2 max HP, permanent',
-        '        )  dagger     t + direction throws it %d tiles for'
-        % THROW_RANGE,
-        '                      your Dmg; walk over it to pick it up',
+        '        )  dagger     t + direction throws it %d tiles for %d'
+        % (THROW_RANGE, g.dagger_dmg()),
+        '                      (60%% of Dmg); walk over it to pick it up',
         '        ?  map scroll: walls and loot, monsters for %d turns'
         % DETECT_TURNS,
         "        -  key        opens one locked area (gold +) this level",

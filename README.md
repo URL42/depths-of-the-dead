@@ -104,7 +104,7 @@ drawn dim. You regain 1 HP every 5 turns.
 | `!` | potion | goes in your pack (3 max); `d` heals half your max HP |
 | `/` | whetstone | +1 damage, permanent |
 | `*` | charm | +2 max HP, permanent |
-| `)` | dagger | carry up to 5; `t` throws one; pick it back up |
+| `)` | dagger | carry up to 5; `t` throws one for 60% of your Dmg (rounded, at least 1); pick it back up |
 | `?` | map scroll | rare: maps the level's walls, doors and stairs, shows all its loot, and shows its monsters for 20 turns. Floor dots still mark only where you've been |
 | `-` | key | opens one locked room or vault on this level; crumbles if you leave |
 | `"` | amulet | every 8 depths: kill the lich, take it, then escape or go deeper |

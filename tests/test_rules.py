@@ -306,7 +306,7 @@ def test_throw_dagger():
     g.monsters += [near, far]
     d0 = g.daggers
     assert g.throw(1, 0) is True
-    assert near['hp'] == near['max_hp'] - g.p_dmg, 'dagger missed'
+    assert near['hp'] == near['max_hp'] - g.dagger_dmg(), 'dagger missed'
     assert far['hp'] == far['max_hp'], 'dagger flew past the first monster'
     assert g.daggers == d0 - 1
     assert g.item_at(5, 10)['kind'] == 'dagger', 'dagger not on the floor'
@@ -467,7 +467,7 @@ def test_two_items_one_tile():
     g.items.append({'kind': 'dagger', 'x': 5, 'y': 10})
     g.compute_fov()
     assert tile_glyph(g, 5, 10)[0] == '>', 'item hid the stairs'
-    assert g.describe(5, 10) == 'A dagger: t throws it (on the stairs).'
+    assert g.describe(5, 10) == 'A dagger: t throws it for %d damage (on the stairs).' % g.dagger_dmg()
 
 
 def test_settings_defaults_and_custom():
@@ -1289,3 +1289,24 @@ def test_unlock_of_a_side_room_is_logged():
     g.keys = 1
     g._unlock(*door)
     assert g.log[-1]['what'] == 'unlock'
+
+
+def test_dagger_does_60_percent():
+    g = _blank_game()
+    for dmg, want in ((1, 1), (4, 2), (5, 3), (10, 6)):
+        g.p_dmg = dmg
+        assert g.dagger_dmg() == want
+    _carve_row(g, 10, 1, 20)
+    g.px, g.py = 2, 10
+    g.p_dmg = 5
+    m = g._make_monster('orc', 5, 10)
+    m['hp'] = m['max_hp'] = 50
+    m['awake'] = True
+    g.monsters.append(m)
+    assert g.throw(1, 0)
+    assert m['hp'] == 47
+    g.backstab = True                    # backstab doubles the dagger's 3
+    m['awake'] = False
+    g.daggers = 1
+    assert g.throw(1, 0)
+    assert m['hp'] == 41

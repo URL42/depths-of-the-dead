@@ -24,6 +24,7 @@ SPLIT_MIN_HP = 4       # slimes left with less than this don't split
 START_DAGGERS = 2
 MAX_DAGGERS = 5
 THROW_RANGE = 6
+DAGGER_SHARE = 0.6     # a thrown dagger does this share of your Dmg
 DETECT_TURNS = 20      # a map scroll shows monsters this many turns
 ROOM_DOOR_CHANCE = 0.5 # chance a sealable room gets doors on every entrance
 LOCKED_ROOM_CHANCE = 0.35  # chance a doored side room is locked (key needed)
@@ -113,7 +114,7 @@ ITEM_LOOK = {
     'potion': "A potion: heals %d HP.",
     'whetstone': "A whetstone: +1 Dmg, permanent.",
     'charm': "A charm: +2 max HP, permanent.",
-    'dagger': "A dagger: t throws it.",
+    'dagger': "A dagger: t throws it for %d damage.",
     'scroll': "A map scroll: maps the walls, loot and monsters.",
     'key': "A key: opens a locked door on this level.",
     'amulet': "The Amulet! Take it, then e escapes or go deeper.",
@@ -793,10 +794,15 @@ class Game:
         self.daggers -= 1
         self.items.append({'kind': 'dagger', 'x': x, 'y': y})
         if target is not None:
-            self._hit_monster(target, self.p_dmg, 'Your dagger hits')
+            self._hit_monster(target, self.dagger_dmg(), 'Your dagger hits')
         else:
             self.say("Your dagger clatters to the floor.")
         return True
+
+    def dagger_dmg(self):
+        """What a thrown dagger does: DAGGER_SHARE of your Dmg, rounded,
+        at least 1. Walking into a foe does your full Dmg."""
+        return max(1, int(self.p_dmg * DAGGER_SHARE + 0.5))
 
     def describe(self, x, y):
         """One line about a tile, for look mode. Only says what you know:
@@ -823,6 +829,8 @@ class Game:
             text = ITEM_LOOK[it['kind']]
             if it['kind'] == 'potion':
                 text %= potion_heal(self.max_hp)
+            elif it['kind'] == 'dagger':
+                text %= self.dagger_dmg()
             on = ' (on the stairs)' if t == '>' else ''
             far = '' if vis else ' (the map scroll)'
             return text[:-1] + on + far + '.'
