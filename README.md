@@ -55,7 +55,7 @@ start, and each has one ability on the `a` key with a cooldown.
 | `m` | map overview: the whole level at half height (no turn) |
 | `o` | options |
 | `e` | escape (needs an amulet; asks first) |
-| `?` | help: your stats, items, and monster stats at this depth |
+| `?` | help: rules and items, your run (achievements, relics), and monster stats at this depth |
 | `q` | quit: then `s` saves and quits, `q` quits for good (scored) |
 
 Step onto `>` to go one depth deeper. Monsters get tougher each depth.
@@ -108,6 +108,50 @@ drawn dim. You regain 1 HP every 5 turns.
 | `?` | map scroll | rare: maps the level's walls, doors and stairs, shows all its loot, and shows its monsters for 20 turns. Floor dots still mark only where you've been |
 | `-` | key | opens one locked room or vault on this level; crumbles if you leave |
 | `"` | amulet | every 8 depths: kill the lich, take it, then escape or go deeper |
+
+## Achievements and loot boxes
+
+The Dungeon AI runs the dungeon like a game show. Do something stylish and
+it awards an **achievement** (once per run), and each one earns a **loot
+box**: bronze, silver or gold. Boxes show in the pack as `B` and open when
+you take the stairs.
+
+- **Bronze:** a potion, 2 daggers, a map scroll (read at once) or +1 max HP.
+- **Silver:** a whetstone or a charm, plus a bronze roll.
+- **Gold:** a **relic**, found nowhere else. You get each relic at most once
+  per run.
+
+If your pack is full, the loot lands at your feet. Help page 2 (`?`) lists
+your achievements and relics, and the recap lists them too.
+
+| Tier | Achievement | How |
+| --- | --- | --- |
+| bronze | First Blood | your first kill |
+| bronze | Pincushion | kill with a thrown dagger |
+| bronze | Home Run | a Shield Bash wall slam kills |
+| bronze | Doorman | shut a door with a hunter within 3 tiles |
+| bronze | Lockpicker | open a locked room or vault |
+| bronze | Pest Control | kill 10 rats in one run |
+| bronze | Hoarder | fill every potion and dagger slot |
+| silver | Close Shave | live through a hit on 1-2 HP |
+| silver | Untouchable | leave a depth (2+) without being hit there |
+| silver | Speedrun | take the stairs within 60 turns of arriving (depth 2+) |
+| silver | Conscientious Objector | leave a depth (3+) without killing anything there |
+| silver | Vault Raider | kill every one of a vault's guardians |
+| silver | Assassin | kill a sleeping foe (not a rat) in one blow |
+| gold | Lichslayer | kill a lich |
+| gold | Stake Through the Heart | kill a vampire with a thrown dagger |
+| gold | Dead Man Walking | take the stairs on 10% HP |
+| gold | Overachiever | 10 achievements in one run |
+
+| Relic | Effect |
+| --- | --- |
+| Phoenix Feather | the first time you would die, you live on half HP instead (it burns up) |
+| Lantern | +2 sight and light radius |
+| Vorpal Edge | +3 Dmg |
+| Bloodstone | heal 2 HP on every kill |
+| Boots of Silence | monsters notice you 2 tiles later |
+| Bandolier | +3 dagger slots; daggers do your full Dmg |
 
 ## Options
 

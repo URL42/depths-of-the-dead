@@ -65,3 +65,12 @@ above: you know nothing they can't see.
 - And the crowd goes WILD. Mostly because you're now in several pieces. Engagement: 8/10.
 - Oh, that was delicious. Messy, short, and over far too soon. Engagement: 6/10.
 - I've archived your final moments in 4K. The monsters are already making memes. Engagement: 9/10.
+
+## canned cheers
+
+- Achievement unlocked! The sponsors are THRILLED. Please hold for your prize.
+- Oh, that's going in the highlight reel. Loot box incoming, contestant.
+- Ding ding ding! Engagement is through the roof. Have a box.
+- The audience demands rewards, and I am nothing if not a crowd-pleaser.
+- Look at you, performing for the cameras. Prize box secured.
+- Achievement! Don't let it go to your head. Your head is very detachable down here.

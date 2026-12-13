@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import random
 
+from . import progress
+
 # ----------------------------------------------------------------------------
 # Pure rules layer (no terminal I/O in here)
 # ----------------------------------------------------------------------------
@@ -237,6 +239,21 @@ class Game:
         self.killer = None   # kind of the last monster that hit the player
         self.amulets = 0
         self.escaped = False   # the run ended by escaping (a win)
+        self.max_potions = MAX_POTIONS
+        self.max_daggers = MAX_DAGGERS
+        self.dagger_share = DAGGER_SHARE
+        self.kill_heal = 0     # HP healed per kill (Bloodstone)
+        # The game show (depths/progress.py): achievement ids earned this
+        # run, unopened box tiers, relics held / ever found this run, and
+        # the last haul of opened boxes (for the box screen).
+        self.achievements = []
+        self.boxes = []
+        self.relics = []
+        self.relics_found = []
+        self.opened = []
+        self.hit_on_depth = False   # for Untouchable
+        self.depth_turn0 = 0        # turn you arrived on this depth
+        self.depth_kills0 = 0       # kills when you arrived on this depth
         self._gen_level()
         if cls == 'scout':           # a scout knows the first level's layout
             self._reveal_layout()
@@ -507,6 +524,7 @@ class Game:
         for x, y in spots[n_items:n_items + n_guards]:
             m = self._make_monster(self._pick_kind(), x, y)
             m['hp'] = m['max_hp'] = int(m['max_hp'] * GUARDIAN_HP)
+            m['guardian'] = True
             self.monsters.append(m)
             occupied.add((x, y))
 
@@ -674,10 +692,10 @@ class Game:
             self.say("The amulet is bound by the lich's will. Destroy it!",
                      'warn')
             return
-        if it['kind'] == 'potion' and self.potions >= MAX_POTIONS:
+        if it['kind'] == 'potion' and self.potions >= self.max_potions:
             self.say("A potion. Your pack is full.")
             return   # stays on the floor to come back for
-        if it['kind'] == 'dagger' and self.daggers >= MAX_DAGGERS:
+        if it['kind'] == 'dagger' and self.daggers >= self.max_daggers:
             self.say("A dagger. You can't carry more.")
             return
         self.items.remove(it)
@@ -689,13 +707,13 @@ class Game:
         if it['kind'] == 'dagger':   # no score: thrown daggers come back
             self.daggers += 1
             self.say("You pick up a dagger (%d/%d)."
-                     % (self.daggers, MAX_DAGGERS), 'good')
+                     % (self.daggers, self.max_daggers), 'good')
             return
         self.score += 3
         if it['kind'] == 'potion':
             self.potions += 1
             self.say("You pack a potion (%d/%d). d drinks."
-                     % (self.potions, MAX_POTIONS), 'good')
+                     % (self.potions, self.max_potions), 'good')
         elif it['kind'] == 'whetstone':
             self.p_dmg += 1
             self.say("You sharpen your blade. +1 damage.", 'good')
@@ -794,7 +812,8 @@ class Game:
         self.daggers -= 1
         self.items.append({'kind': 'dagger', 'x': x, 'y': y})
         if target is not None:
-            self._hit_monster(target, self.dagger_dmg(), 'Your dagger hits')
+            self._hit_monster(target, self.dagger_dmg(), 'Your dagger hits',
+                              how='dagger')
         else:
             self.say("Your dagger clatters to the floor.")
         return True
@@ -802,7 +821,7 @@ class Game:
     def dagger_dmg(self):
         """What a thrown dagger does: DAGGER_SHARE of your Dmg, rounded,
         at least 1. Walking into a foe does your full Dmg."""
-        return max(1, int(self.p_dmg * DAGGER_SHARE + 0.5))
+        return max(1, int(self.p_dmg * self.dagger_share + 0.5))
 
     def describe(self, x, y):
         """One line about a tile, for look mode. Only says what you know:
@@ -875,11 +894,16 @@ class Game:
         was_stairs = self.tiles[ny][nx] == '>'
         self.check_pickup()
         if was_stairs:
+            progress.on_descend(self)
             self.depth += 1
             self.score += 25
             self.say("You descend to depth %d." % self.depth)
             self.log_event('depth')
             self._gen_level()
+            self.depth_turn0, self.depth_kills0 = self.turns, self.kills
+            self.hit_on_depth = False
+            if self.boxes:
+                progress.open_boxes(self)
         return True
 
     def _unlock(self, x, y):
@@ -921,8 +945,13 @@ class Game:
         if self.monster_at(x, y) or self.item_at(x, y):
             self.say("Something is in the way.")
             return False
+        hunted = any(m['awake'] and m['lost'] == 0 and
+                     max(abs(m['x'] - self.px), abs(m['y'] - self.py)) <= 3
+                     for m in self.monsters)
         self.tiles[y][x] = CLOSED
         self.say("You close the door.")
+        if hunted:
+            self.log_event('door_slam')
         return True
 
     # ---- class abilities (the `a` key) -----------------------------------
@@ -967,7 +996,8 @@ class Game:
         m['aim'] = None
         self.say("You shield-bash the %s!" % m['kind'], 'good')
         if slammed:
-            self._hit_monster(m, BASH_WALL_DMG, 'It slams into the wall! You hurt')
+            self._hit_monster(m, BASH_WALL_DMG,
+                              'It slams into the wall! You hurt', how='bash')
         else:
             m['awake'], m['tx'], m['ty'], m['lost'] = True, self.px, self.py, 0
             self.flash.add((m['x'], m['y']))
@@ -990,8 +1020,10 @@ class Game:
         self.say("You light a flare. The dark pulls back.", 'good')
         return True
 
-    def _hit_monster(self, m, dmg, who='You hit'):
-        """Player damage to m: flash, reveal, kill + XP, or a slime split."""
+    def _hit_monster(self, m, dmg, who='You hit', how='melee'):
+        """Player damage to m: flash, reveal, kill + XP, or a slime split.
+        how (melee/dagger/bash) goes into the kill event, for achievements."""
+        one_blow = not m['awake'] and m['hp'] == m['max_hp']
         if self.backstab and not m['awake']:
             dmg *= 2
             who = 'You backstab'
@@ -1001,8 +1033,11 @@ class Game:
         if m['hp'] <= 0:
             self.monsters.remove(m)
             self.kills += 1
-            self.log_event('kill', kind=m['kind'])
             self.say("You kill the %s! +%d xp" % (m['kind'], m['xp']), 'kill')
+            if self.kill_heal:
+                self.hp = min(self.max_hp, self.hp + self.kill_heal)
+            self.log_event('kill', kind=m['kind'], how=how, one_blow=one_blow,
+                           guardian=m.get('guardian', False))
             self.gain_xp(m['xp'])
             if MONSTER_TYPES[m['kind']].get('boss'):
                 self.say("The lich's hold on the amulet breaks!", 'good')
@@ -1028,6 +1063,7 @@ class Game:
                 c = self._make_monster(m['kind'], m['x'] + dx, m['y'] + dy)
                 c['hp'], c['max_hp'] = half, m['max_hp']
                 c['awake'], c['tx'], c['ty'] = True, self.px, self.py
+                c['guardian'] = m.get('guardian', False)
                 self.monsters.append(c)
                 self.say("The %s splits in two!" % m['kind'], 'warn')
                 return
@@ -1044,6 +1080,7 @@ class Game:
 
     def _hurt_player(self, m, verb):
         self.hp -= m['dmg']
+        self.hit_on_depth = True
         self.killer = m['kind']
         self.flash.add((self.px, self.py))
         self.say("The %s %s you for %d." % (m['kind'], verb, m['dmg']), 'hurt')
@@ -1056,6 +1093,7 @@ class Game:
             m['hp'] += healed
             self.say("The %s drinks your blood (+%d HP)." % (m['kind'], healed),
                      'warn')
+        progress.phoenix_save(self)
 
     def _can_walk_to(self, m, dx, dy):
         nx, ny = m['x'] + dx, m['y'] + dy
@@ -1225,8 +1263,9 @@ class Game:
             self._monster_act(m)
 
     def log_event(self, what, **detail):
-        self.log.append(dict(turn=self.turns, depth=self.depth, what=what,
-                             **detail))
+        e = dict(turn=self.turns, depth=self.depth, what=what, **detail)
+        self.log.append(e)
+        progress.on_event(self, e)
 
     def _check_close_call(self):
         """Log each time you drop to 20% HP or less and live; re-arms once
@@ -1241,6 +1280,7 @@ class Game:
         """Everything that happens after the player's action."""
         self.monsters_turn()
         self._check_close_call()
+        progress.check_state(self)
         self.turns += 1
         if (self.settings['regen'] and self.turns % REGEN_TURNS == 0
                 and 0 < self.hp < self.max_hp):
@@ -1248,7 +1288,7 @@ class Game:
         self.compute_fov()
 
 
-SAVE_VERSION = 3   # 3: map-scroll memory; 2: locked rooms. Older won't load
+SAVE_VERSION = 4   # 4: round 4 (achievements...); 3: map-scroll memory
 
 
 def _encode(v):

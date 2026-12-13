@@ -166,6 +166,7 @@ def test_narrate_events_first_kills_and_catch_up():
     g.log_event('depth')
     killed = set()
     start = narrate_events(g, c, 0, killed)
+    c.quips = [q for q in c.quips if 'achievement' not in q]
     assert c.quips == ['the player killed their first orc',
                        'the player killed their first wraith'] and c.intros == 1
     for _ in range(3):                       # narrator off: only catch up
@@ -229,5 +230,19 @@ def test_major_events_route_through_narrate_events():
     g.log_event('unlock')
     spy = Spy()
     narrate_events(g, spy, 0, set())
+    spy.calls = [c for c in spy.calls if 'achievement' not in c[0]]
     assert [m for _, m in spy.calls] == [False, True, False]
     assert 'level 2' in spy.calls[0][0] and 'orc' in spy.calls[1][0]
+
+
+def test_box_screen_shows_after_the_stairs():
+    g = Game(3, cls='warrior')
+    g.boxes = ['bronze', 'gold']
+    sx, sy = g.px + 1, g.py
+    g.tiles[sy][sx] = '>'
+    g.monsters = [m for m in g.monsters if (m['x'], m['y']) != (sx, sy)]
+    term = FakeTerm(['l', ' ', 'q', 'q'])     # step on >, dismiss, quit
+    assert play(g, term) == 'quit'
+    boxes = [s for s in term.screens if s and s[0] == 'LOOT BOXES!']
+    assert len(boxes) == 1 and any(x.startswith('GOLD BOX') for x in boxes[0])
+    assert g.depth == 2 and not g.opened and not g.boxes

@@ -887,6 +887,11 @@ def test_doors_are_placed_in_one_wide_gaps():
 
 # ---- event log -------------------------------------------------------------
 
+def _game_log(g):
+    """The log without the achievements it triggers (tested separately)."""
+    return [e for e in g.log if e['what'] != 'achievement']
+
+
 def test_event_log():
     from depths.rules import plural
     g = _blank_game()
@@ -896,7 +901,7 @@ def test_event_log():
     r['hp'] = 1
     g.monsters.append(r)
     g.try_move(1, 0)
-    assert [e['what'] for e in g.log] == ['kill'] and g.log[0]['kind'] == 'rat'
+    assert [e['what'] for e in _game_log(g)] == ['kill'] and g.log[0]['kind'] == 'rat'
     g.hp = g.max_hp // 5               # a close call...
     g.end_turn()
     g.end_turn()
@@ -914,7 +919,7 @@ def test_log_hooks_fire_from_real_actions():
     from depths.rules import BOSS_EVERY
     g = Game(3)
     g.gain_xp(g.xp_next)
-    assert g.log[-1]['what'] == 'level'
+    assert _game_log(g)[-1]['what'] == 'level'
     sx, sy = g.stairs
     g.monsters = []
     for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
@@ -922,12 +927,12 @@ def test_log_hooks_fire_from_real_actions():
             break
     g.px, g.py = sx + dx, sy + dy
     g.try_move(-dx, -dy)
-    assert g.log[-1]['what'] == 'depth' and g.log[-1]['depth'] == 2
+    assert _game_log(g)[-1]['what'] == 'depth' and _game_log(g)[-1]['depth'] == 2
     g = next(g for _, _, g in _vault_levels() if g.vault)
     door = next(d for d, i in g.lock_doors if g.locked_areas[i] & g.vault)
     g.keys = 1
     g._unlock(*door)
-    assert g.log[-1]['what'] == 'vault'
+    assert _game_log(g)[-1]['what'] == 'vault'
     g = Game(4)
     g.depth = BOSS_EVERY
     g._gen_level()
@@ -935,7 +940,7 @@ def test_log_hooks_fire_from_real_actions():
     a = next(it for it in g.items if it['kind'] == 'amulet')
     g.px, g.py = a['x'], a['y']
     g.check_pickup()
-    assert g.log[-1] == dict(turn=g.turns, depth=BOSS_EVERY, what='amulet',
+    assert _game_log(g)[-1] == dict(turn=g.turns, depth=BOSS_EVERY, what='amulet',
                              count=1)
 
 
@@ -1215,7 +1220,7 @@ def test_one_key_unlocks_every_door_of_a_room():
     assert not any(a == i for _, a in g.lock_doors)
     other = [d for d, a in g.lock_doors]
     assert all(g.tiles[y][x] == LOCKED for x, y in other), 'unlocked too much'
-    assert 'clicks open' in g.msgs[-1][0]
+    assert any('clicks open' in t for t, _ in g.msgs)
 
 
 def test_locks_survive_a_save():
@@ -1288,7 +1293,7 @@ def test_unlock_of_a_side_room_is_logged():
     door = next(d for d, a in g.lock_doors if a == i)
     g.keys = 1
     g._unlock(*door)
-    assert g.log[-1]['what'] == 'unlock'
+    assert _game_log(g)[-1]['what'] == 'unlock'
 
 
 def test_dagger_does_60_percent():

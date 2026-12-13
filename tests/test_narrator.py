@@ -183,7 +183,7 @@ def test_event_text():
     assert 'whetstone' in event_text({'what': 'pickup', 'kind': 'whetstone'})
     assert event_text({'what': 'unlock'})
     assert event_text({'what': 'depth'}) is None
-    assert set(MAJOR) == {'vault', 'amulet', 'big_hit'}
+    assert set(MAJOR) == {'vault', 'amulet', 'big_hit', 'achievement', 'phoenix'}
 
 
 def test_recap_with_eulogy():

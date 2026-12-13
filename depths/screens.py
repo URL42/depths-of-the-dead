@@ -4,9 +4,11 @@ options and game-over screens, plus raw keyboard input (Terminal).
 from __future__ import annotations
 
 import os
+import re
 import sys
 import time
 
+from .progress import ACHIEVEMENTS, RELICS, TIERS
 from .rules import (
     BASH_DISTANCE,
     BOSS_EVERY,
@@ -20,8 +22,6 @@ from .rules import (
     ITEM_TYPES,
     LOCKED,
     LOSE_TRACK_TURNS,
-    MAX_DAGGERS,
-    MAX_POTIONS,
     MONSTER_TYPES,
     OPEN,
     REGEN_TURNS,
@@ -232,7 +232,7 @@ def tile_glyph(g, x, y):
 def help_pages(g):
     """The ? screens as lists of plain lines, all under W. Pure, so tested."""
     page1 = [
-        'DEPTHS OF THE DEAD: how to play (1/2)         any key: next',
+        'DEPTHS OF THE DEAD: how to play (1/3)         any key: next',
         '',
         'Goal    Depth %d: kill the lich and take its Amulet ("). Then e'
         % BOSS_EVERY,
@@ -253,7 +253,7 @@ def help_pages(g):
         ('        You regain 1 HP every %d turns.' % REGEN_TURNS
          if g.settings['regen'] else '        HP regen is off (o: options).'),
         'Pack    Potions %d/%d, daggers %d/%d (status bar: !%d )%d).'
-        % (g.potions, MAX_POTIONS, g.daggers, MAX_DAGGERS, g.potions,
+        % (g.potions, g.max_potions, g.daggers, g.max_daggers, g.potions,
            g.daggers),
         '',
         'Items   !  potion     goes in your pack; d heals %d HP'
@@ -275,7 +275,7 @@ def help_pages(g):
         at = next(i for i, line in enumerate(page1) if line.startswith('Pack'))
         page1.insert(at, '        ' + ABILITY_HELP[g.ability])
     page2 = [
-        'DEPTHS OF THE DEAD: foes (2/2)               any key: back',
+        'DEPTHS OF THE DEAD: foes (3/3)               any key: back',
         '',
         'Foes    stats at depth %d, %s. They grow 2 HP per depth and'
         % (g.depth, g.settings['difficulty']),
@@ -319,7 +319,75 @@ def help_pages(g):
                for m in g.monsters if g.can_see_monster(m)]
     page2.append('')
     page2.append(('In view ' + (', '.join(in_view) or 'no foes'))[:W - 1])
-    return [page1, page2]
+    return [page1, run_page(g), page2]
+
+
+def run_page(g):
+    """Help page 2: this run's relics and achievements. Pure, so tested."""
+    lines = ['DEPTHS OF THE DEAD: your run (2/3)            any key: next', '']
+    lines.append('Relics  ' + ('none yet: gold loot boxes hold them'
+                               if not g.relics_found else ''))
+    for rid in g.relics_found:
+        rname, what = RELICS[rid]
+        used = '' if rid in g.relics else ' (used up)'
+        lines += wrap_text('%s: %s%s' % (rname, what, used), W - 9, '  ')
+    lines.append('')
+    lines.append('Achieved  %d of %d. Each earns a %s loot box;'
+                 % (len(g.achievements), len(ACHIEVEMENTS), '/'.join(TIERS)))
+    lines.append('          boxes open when you take the stairs.')
+    if g.boxes:
+        lines.append('          Unopened: %s.' % ', '.join(
+            '%d %s' % (g.boxes.count(t), t) for t in TIERS if t in g.boxes))
+    shown = 0
+    for aid in reversed(g.achievements):      # newest first, while they fit
+        aname, tier, what = ACHIEVEMENTS[aid]
+        block = wrap_text('%s: %s' % (aname, what), W - 12, ' ' * 10)
+        block[0] = '  %-6s  ' % tier + block[0].lstrip()
+        if len(lines) + len(block) > 27:
+            break
+        lines += block
+        shown += 1
+    if shown < len(g.achievements):
+        lines.append('  ...and %d more (all in the recap).'
+                     % (len(g.achievements) - shown))
+    return lines
+
+
+def wrap_text(text, width, indent=''):
+    """Word-wrap text into lines of at most `width`, each indented."""
+    out, line = [], ''
+    for word in text.split():
+        if line and len(line) + 1 + len(word) > width:
+            out.append(indent + line)
+            line = word
+        else:
+            line = (line + ' ' + word).strip()
+    if line:
+        out.append(indent + line)
+    return out
+
+
+BOX_COLORS = {'bronze': 173, 'silver': 250, 'gold': 220}
+BOX_ROWS = 28   # the box screen's lines, under render_help's blank top row
+
+
+def box_lines(opened, cheer=None):
+    """The loot-box screen: each box and what was in it. Pure, so tested.
+    cheer: a Dungeon AI line to show under the hauls."""
+    lines = ['LOOT BOXES!', '']
+    tail = (wrap_text(cheer, W - 2) + [''] if cheer else []) + \
+        ['Any key to continue.']
+    room = BOX_ROWS - len(tail) - 1
+    for i, (tier, got) in enumerate(opened):
+        block = wrap_text('%s BOX: %s' % (tier.upper(), '; '.join(got)),
+                          W - 6)
+        block = block[:1] + ['    ' + line for line in block[1:]]
+        if len(lines) + len(block) > room:
+            lines.append('...and %d more boxes (all in the recap).'
+                         % (len(opened) - i))
+            break
+        lines += block
+    return lines + [''] + tail
 
 
 OPTIONS = [   # (setting key, label, what it does)
@@ -412,6 +480,14 @@ def recap_lines(g, cause, date):
         elif what == 'depth' and is_boss_depth(d):
             highlights.append("depth %d: entered a lich's lair" % d)
     lines += ['  ' + h for h in highlights] or ['  none. A quiet, forgettable life.']
+    if g.achievements:
+        lines += [''] + wrap('Achieved ', [ACHIEVEMENTS[a][0]
+                                           for a in g.achievements])
+    if g.relics_found:
+        lines += wrap('Relics   ', [RELICS[r][0] for r in g.relics_found])
+    loot = [item for e in g.log if e['what'] == 'box' for item in e['got']]
+    if loot:
+        lines += wrap('Boxes    ', loot)
     return lines
 
 
@@ -549,7 +625,7 @@ def status_lines(g):
     bar_len = 12
     filled = max(0, min(bar_len, g.hp * bar_len // g.max_hp))
     bar = '#' * filled + '-' * (bar_len - filled)
-    return [
+    lines = [
         ' Depth %d/%d   HP [%s%s\x1b[0m] %d/%d   Dmg %d%s'
         % (g.depth, next_boss_depth(g.depth), fg(hp_color(g.hp, g.max_hp)),
            bar, g.hp, g.max_hp, g.p_dmg,
@@ -562,9 +638,19 @@ def status_lines(g):
            fg(COL_ITEM['dagger']), g.daggers,
            (' %s-%d' % (fg(COL_ITEM['key']), g.keys) if g.keys else '')
            + (' %s"%d' % (fg(COL_ITEM['amulet']), g.amulets)
-              if g.amulets else ''),
+              if g.amulets else '')
+           + (' %sB%d' % (fg(BOX_COLORS[max(g.boxes, key=TIERS.index)]),
+                          len(g.boxes)) if g.boxes else ''),
            g.score),
     ]
+    def width(line):
+        return len(re.sub(r'\x1b\[[0-9;]*m', '', line))
+    if width(lines[1]) >= W:          # a crowded pack: make room
+        lines[1] = lines[1][:-len('   ? help')]
+    if width(lines[1]) >= W:
+        lines[1] = lines[1].replace('Level ', 'Lv ', 1).replace(
+            'Score ', 'Sc ', 1)
+    return lines
 
 
 class Terminal:

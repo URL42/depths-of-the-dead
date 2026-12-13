@@ -14,6 +14,7 @@ from .narrator import (
     NAME,
     Narrator,
     canned_eulogy,
+    canned_line,
     event_text,
     load_config,
     recap_with_eulogy,
@@ -36,6 +37,7 @@ from .screens import (
     RECAP_WIDTH,
     WAIT_KEYS,
     Terminal,
+    box_lines,
     class_select_lines,
     help_pages,
     intro_lines,
@@ -102,7 +104,9 @@ def narrate_events(game, narrator, start, killed, speak=True):
     """Ask for quips about log events from index `start` on. Returns the
     new start. `killed` is the set of kinds killed so far (updated). With
     speak=False it only catches up, so switching the narrator back on
-    later doesn't replay old events."""
+    later doesn't replay old events. narrator may be None (no model): then
+    achievements still get a canned cheer."""
+    cheered = False
     for e in game.log[start:]:
         first = e['what'] == 'kill' and e['kind'] not in killed
         if e['what'] == 'kill':
@@ -110,12 +114,26 @@ def narrate_events(game, narrator, start, killed, speak=True):
         if not speak:
             continue
         if e['what'] == 'depth':
-            narrator.level_intro(game)
+            if narrator is not None:
+                narrator.level_intro(game)
             continue
         text = event_text(e, first)
-        if text:
-            narrator.quip(game.turns, text, game, major=e['what'] in MAJOR)
+        asked = text and narrator is not None and narrator.quip(
+            game.turns, text, game, major=e['what'] in MAJOR)
+        if e['what'] == 'achievement' and not asked and not cheered:
+            say_narrator(game, canned_line('canned cheers'))
+            cheered = True
     return len(game.log)
+
+
+def show_boxes(game, term):
+    """The loot-box screen, after boxes opened on the stairs."""
+    cheer = canned_line('canned cheers') \
+        if game.settings.get('narrator', True) else None
+    term.render_help(box_lines(game.opened, cheer))
+    term.wait_key()
+    game.opened = []
+    sys.stdout.write('\x1b[2J')
 
 
 def ask_flow(game, term, narrator):
@@ -226,9 +244,12 @@ def play(game, term, seeded=False, narrator=None):
             acted = game.wait()
         if acted:
             game.end_turn()
-        if narrator is not None and len(game.log) > log_seen:
+        if game.opened:
+            term.render(game)
+            show_boxes(game, term)
+        if len(game.log) > log_seen:
             log_seen = narrate_events(game, narrator, log_seen, killed,
-                                      speak=narrator_on(game, narrator))
+                                      game.settings.get('narrator', True))
         if acted and narrator_on(game, narrator):
             narrator.ambient(game.turns, game)
 

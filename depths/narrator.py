@@ -25,6 +25,7 @@ import threading
 import time
 import urllib.request
 
+from .progress import ACHIEVEMENTS, RELICS
 from .rules import ABILITY_NAMES, CLASSES, is_boss_depth, plural, with_article
 
 NAME = 'Dungeon AI'
@@ -77,10 +78,11 @@ def load_prompts(path=None):
     for chunk in re.split(r'^## ', text, flags=re.M)[1:]:
         name, _, body = chunk.partition('\n')
         sections[name.strip()] = body.strip()
-    canned = [line[2:].strip() for line in
-              sections.pop('canned eulogies', '').splitlines()
-              if line.startswith('- ')]
-    sections['canned'] = canned
+    def bullets(name):
+        return [line[2:].strip() for line in
+                sections.pop(name, '').splitlines() if line.startswith('- ')]
+    sections['canned'] = bullets('canned eulogies')
+    sections['canned cheers'] = bullets('canned cheers')
     return sections
 
 
@@ -139,9 +141,12 @@ def player_facts(g):
         wait = g.ability_wait()
         ability = '; %s %s' % (ABILITY_NAMES[g.ability],
                                'ready' if not wait else 'ready in %d turns' % wait)
-    return ('%s, level %d, HP %d/%d, damage %d, depth %d; carrying %s%s'
+    relics = ''
+    if g.relics:
+        relics = '; relics: ' + ', '.join(RELICS[r][0] for r in g.relics)
+    return ('%s, level %d, HP %d/%d, damage %d, depth %d; carrying %s%s%s'
             % (name, g.level, max(g.hp, 0), g.max_hp, g.p_dmg, g.depth,
-               ', '.join(pack) or 'nothing', ability))
+               ', '.join(pack) or 'nothing', ability, relics))
 
 
 def visible_facts(g):
@@ -187,13 +192,23 @@ def event_text(e, first_kill=False):
             e['kind'], e['dmg'])
     if what == 'unlock':
         return 'the player unlocked a locked room with a key'
+    if what == 'achievement':
+        aname, tier, how = ACHIEVEMENTS[e['id']]
+        return ('the player earned the achievement "%s" (%s) and a %s loot '
+                'box' % (aname, how, tier))
+    if what == 'box':
+        return 'the player opened a %s loot box and got: %s' % (
+            e['tier'], '; '.join(e['got']))
+    if what == 'phoenix':
+        return ('the player died, but their Phoenix Feather burned up and '
+                'brought them back')
     if what == 'pickup':
         return 'the player found a %s (%s)' % (
             e['kind'], '+1 damage' if e['kind'] == 'whetstone' else '+2 max HP')
     return None
 
 
-MAJOR = ('vault', 'amulet', 'big_hit')
+MAJOR = ('vault', 'amulet', 'big_hit', 'achievement', 'phoenix')
 
 
 def situation_text(g):
@@ -379,8 +394,14 @@ def check_prompts(prompts):
 
 def canned_eulogy(prompts=None, rng=random):
     """A built-in eulogy for when no model answers."""
+    return canned_line('canned', prompts, rng)
+
+
+def canned_line(section, prompts=None, rng=random):
+    """A random built-in line from a canned section ('canned' = eulogies,
+    'canned cheers' = achievements and loot boxes), or '' if none."""
     try:
-        lines = (prompts or load_prompts())['canned']
+        lines = (prompts or load_prompts()).get(section, [])
     except OSError:
         return ''
     return rng.choice(lines) if lines else ''
