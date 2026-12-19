@@ -184,6 +184,13 @@ def potion_heal(max_hp):
     return max(max_hp // 2, 8)
 
 
+def practice_levels(depth):
+    """Level-ups a --depth start gets, to match a run that played down
+    there: real runs reach about level 1.4 x depth (depth 8: level 11,
+    depth 17: level 23)."""
+    return round(1.4 * (depth - 1))
+
+
 class Game:
     """All game rules. Deterministic given a seed. Contains zero I/O."""
 
@@ -258,6 +265,9 @@ class Game:
         self.hit_on_depth = False   # for Untouchable
         self.depth_turn0 = 0        # turn you arrived on this depth
         self.depth_kills0 = 0       # kills when you arrived on this depth
+        for _ in range(practice_levels(depth)):   # --depth: catch up
+            self._level_up()
+        self.hp = self.max_hp
         self._gen_level()
         if cls == 'scout':           # a scout knows the first level's layout
             self._reveal_layout()
@@ -682,13 +692,16 @@ class Game:
         self.score += amount
         while self.xp >= self.xp_next:
             self.xp -= self.xp_next
-            self.level += 1
-            self.max_hp += 4
-            self.p_dmg += 1
-            self.hp = min(self.max_hp, self.hp + 10)
-            self.xp_next = self.level * 10
+            self._level_up()
             self.say("You feel stronger! Level %d." % self.level, 'good')
             self.log_event('level', level=self.level)
+
+    def _level_up(self):
+        self.level += 1
+        self.max_hp += 4
+        self.p_dmg += 1
+        self.hp = min(self.max_hp, self.hp + 10)
+        self.xp_next = self.level * 10
 
     def check_pickup(self):
         here = [it for it in self.items

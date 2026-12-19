@@ -201,8 +201,9 @@ twice the monsters per depth, so new runs earn about twice the XP and score.
 The game-over screen (win, death or quit) shows your top 10 runs. Press `r`
 to play again. Scores are saved to `~/.depths_scores.json`. Runs started
 with `--seed` are marked `*`. Runs started with `--depth` (for testing a
-deep level without playing down to it) start as a fresh level-1
-character and are never recorded. Add `--seed` to replay the same deep
+deep level without playing down to it) are never recorded. You start
+with the level-ups a run usually has by then (about 1.4 per depth: level
+11 on depth 8, level 23 on depth 17) and full HP, but only starting gear. Add `--seed` to replay the same deep
 level.
 
 ## Saving

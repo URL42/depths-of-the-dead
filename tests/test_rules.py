@@ -1330,7 +1330,11 @@ def test_at_most_one_map_scroll_per_level():
 
 def test_start_deeper_is_a_practice_run():
     g = Game(7, cls='warrior', depth=12)
-    assert g.depth == 12 and g.level == 1 and g.practice
+    assert g.depth == 12 and g.practice
+    fresh = Game(7, cls='warrior')
+    assert g.level == 1 + 15 and fresh.level == 1     # round(1.4 * 11)
+    assert g.max_hp == fresh.max_hp + 4 * 15 and g.hp == g.max_hp
+    assert g.p_dmg == fresh.p_dmg + 15 and g.xp == 0
     assert any(t == '>' for row in g.tiles for t in row)
     boss = Game(7, depth=BOSS_EVERY)
     assert any(m['kind'] == 'lich' for m in boss.monsters)
