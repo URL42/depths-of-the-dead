@@ -280,3 +280,13 @@ def test_practice_run_never_reaches_the_high_scores():
     assert game_over(g, term, 'quit', seeded=False) is False
     assert load_scores() == []
     assert term.summary[0]['practice'] and term.summary[1] is None
+
+
+def test_level_up_asks_for_perks_before_the_next_turn():
+    g = Game(3, cls='warrior')
+    g.gain_xp(g.xp_next + 20)                 # two level-ups at once
+    assert g.perk_picks == 2
+    term = FakeTerm(['x', '2', '1', 'q', 'q'])  # x isn't a choice: ignored
+    assert play(g, term) == 'quit'
+    picks = [s for s in term.screens if s and s[0].startswith('LEVEL')]
+    assert len(picks) == 2 and g.perk_picks == 0 and len(g.perks) == 2

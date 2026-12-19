@@ -47,7 +47,7 @@ graph LR
 
 ## Rules
 - **R1** `depths/rules.py` and `depths/progress.py` do no I/O: no terminal, file, network or clock access.
-- **R2** The runtime uses the Python standard library only (Python 3.9+). It may call an audio player program that ships with the OS, if one is present. Dev tools are pytest and ruff via uv. (ADR-0002)
+- **R2** The runtime uses the Python standard library only (Python 3.9+). It may call an audio player program that ships with the OS, if one is present. Dev tools are pytest and ruff via uv, plus stdlib-only scripts in `tools/`. (ADR-0002)
 - **R3** A `Game` is deterministic given its seed: all game randomness goes through `Game.rng`.
 - **R4** Every screen fits 64x30. Screen contents are built by pure functions that return lines, and tests check their widths.
 - **R5** `Game` state is plain JSON-safe data (dicts, lists, sets, tuples, numbers, strings). Changing the saved fields bumps `SAVE_VERSION`.

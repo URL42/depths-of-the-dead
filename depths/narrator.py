@@ -25,7 +25,7 @@ import threading
 import time
 import urllib.request
 
-from .progress import ACHIEVEMENTS, RELICS
+from .progress import ACHIEVEMENTS, RELICS, perk_counts
 from .rules import ABILITY_NAMES, CLASSES, is_boss_depth, plural, with_article
 
 NAME = 'Dungeon AI'
@@ -141,12 +141,14 @@ def player_facts(g):
         wait = g.ability_wait()
         ability = '; %s %s' % (ABILITY_NAMES[g.ability],
                                'ready' if not wait else 'ready in %d turns' % wait)
-    relics = ''
+    extras = ''
     if g.relics:
-        relics = '; relics: ' + ', '.join(RELICS[r][0] for r in g.relics)
+        extras = '; relics: ' + ', '.join(RELICS[r][0] for r in g.relics)
+    if g.perks:
+        extras += '; perks: ' + ', '.join(perk_counts(g))
     return ('%s, level %d, HP %d/%d, damage %d, depth %d; carrying %s%s%s'
             % (name, g.level, max(g.hp, 0), g.max_hp, g.p_dmg, g.depth,
-               ', '.join(pack) or 'nothing', ability, relics))
+               ', '.join(pack) or 'nothing', ability, extras))
 
 
 def visible_facts(g):
@@ -193,9 +195,9 @@ def event_text(e, first_kill=False):
     if what == 'unlock':
         return 'the player unlocked a locked room with a key'
     if what == 'achievement':
-        aname, tier, how = ACHIEVEMENTS[e['id']]
+        aname, _, how = ACHIEVEMENTS[e['id']]
         return ('the player earned the achievement "%s" (%s) and a %s loot '
-                'box' % (aname, how, tier))
+                'box' % (aname, how, e['tier']))
     if what == 'box':
         return 'the player opened a %s loot box and got: %s' % (
             e['tier'], '; '.join(e['got']))

@@ -21,6 +21,7 @@ from .narrator import (
     recap_with_eulogy,
     wrap,
 )
+from .progress import perk_offer, take_perk
 from .rules import (
     CLASSES,
     SETTING_CHOICES,
@@ -43,6 +44,7 @@ from .screens import (
     help_pages,
     intro_lines,
     options_lines,
+    perk_lines,
     recap_lines,
     scores_lines,
     slot_lines,
@@ -137,6 +139,16 @@ def show_boxes(game, term):
     sys.stdout.write('\x1b[2J')
 
 
+def pick_perks(game, term):
+    """One pick screen per waiting level-up: 1, 2 or 3, no skipping."""
+    while game.perk_picks:
+        offer = perk_offer(game)
+        term.render_help(perk_lines(game, offer))
+        k = term.wait_key(allowed={str(i + 1) for i in range(len(offer))})
+        take_perk(game, offer[int(k) - 1])
+    sys.stdout.write('\x1b[2J')
+
+
 def ask_flow(game, term, narrator):
     """/ : type a question, wait for the Dungeon AI's answer, show it."""
     if not narrator_on(game, narrator):
@@ -186,6 +198,8 @@ def play(game, term, seeded=False, narrator=None, music=None):
             deliver(game, narrator)
         if music is not None:
             music.play(track_for(game, music.current), game.settings)
+        if game.perk_picks and game.hp > 0:   # before your next turn
+            pick_perks(game, term)
         term.render(game)
         if game.escaped:
             return 'won'

@@ -8,7 +8,7 @@ import re
 import sys
 import time
 
-from .progress import ACHIEVEMENTS, RELICS, TIERS
+from .progress import ACHIEVEMENTS, PERKS, RELICS, TIERS, perk_counts
 from .rules import (
     BASH_DISTANCE,
     BOSS_EVERY,
@@ -35,7 +35,6 @@ from .rules import (
     monster_stats,
     next_boss_depth,
     plural,
-    potion_heal,
 )
 from .storage import MAX_SCORES
 
@@ -249,15 +248,15 @@ def help_pages(g):
         % ((CLASSES[g.cls]['name'] if g.cls else 'Adventurer'), g.hp,
            g.max_hp, g.p_dmg, g.level, g.xp, g.xp_next),
         '        Every hit you land does Dmg damage. Kills give XP.',
-        '        Level up: +4 max HP, +1 Dmg and heals 10 HP.',
-        ('        You regain 1 HP every %d turns.' % REGEN_TURNS
+        '        Level up: +2 max HP, heal 10 HP, and pick a perk.',
+        ('        You regain 1 HP every %d turns.' % g.regen_turns()
          if g.settings['regen'] else '        HP regen is off (o: options).'),
         'Pack    Potions %d/%d, daggers %d/%d (status bar: !%d )%d).'
         % (g.potions, g.max_potions, g.daggers, g.max_daggers, g.potions,
            g.daggers),
         '',
         'Items   !  potion     goes in your pack; d heals %d HP'
-        % potion_heal(g.max_hp),
+        % g.potion_heal(),
         '        /  whetstone  +1 Dmg, permanent',
         '        *  charm      +2 max HP, permanent',
         '        )  dagger     t + direction throws it %d tiles for %d'
@@ -323,8 +322,12 @@ def help_pages(g):
 
 
 def run_page(g):
-    """Help page 2: this run's relics and achievements. Pure, so tested."""
+    """Help page 2: this run's perks, relics and achievements. Pure, so
+    tested."""
     lines = ['DEPTHS OF THE DEAD: your run (2/3)            any key: next', '']
+    perks = wrap_text(', '.join(perk_counts(g)) or
+                      'none yet: one per level-up', W - 9, ' ' * 8)
+    lines += ['Perks   ' + perks[0].lstrip()] + perks[1:] + ['']
     lines.append('Relics  ' + ('none yet: gold loot boxes hold them'
                                if not g.relics_found else ''))
     for rid in g.relics_found:
@@ -365,6 +368,21 @@ def wrap_text(text, width, indent=''):
     if line:
         out.append(indent + line)
     return out
+
+
+def perk_lines(g, offer):
+    """The level-up screen: pick one of `offer`. Pure, so tested."""
+    more = ' (%d to pick)' % g.perk_picks if g.perk_picks > 1 else ''
+    lines = ['LEVEL %d! Pick a perk%s.' % (g.level, more), '']
+    for i, pid in enumerate(offer):
+        pname, what = PERKS[pid][:2]
+        have = g.perks.count(pid)
+        note = ' (you have %d)' % have if have else ''
+        block = wrap_text('%s: %s%s' % (pname, what, note), W - 6)
+        lines.append('  %d  %s' % (i + 1, block[0]))
+        lines += ['     ' + x for x in block[1:]]
+        lines.append('')
+    return lines + ['Press 1-%d.' % len(offer)]
 
 
 BOX_COLORS = {'bronze': 173, 'silver': 250, 'gold': 220}
@@ -485,6 +503,8 @@ def recap_lines(g, cause, date):
     if g.achievements:
         lines += [''] + wrap('Achieved ', [ACHIEVEMENTS[a][0]
                                            for a in g.achievements])
+    if g.perks:
+        lines += wrap('Perks    ', perk_counts(g))
     if g.relics_found:
         lines += wrap('Relics   ', [RELICS[r][0] for r in g.relics_found])
     loot = [item for e in g.log if e['what'] == 'box' for item in e['got']]

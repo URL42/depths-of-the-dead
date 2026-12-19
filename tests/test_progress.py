@@ -1,11 +1,17 @@
-"""Achievements, loot boxes and relics (depths/progress.py)."""
+"""Achievements, loot boxes, relics and perks (depths/progress.py)."""
 import re
 
 from depths import progress
 from depths.app import narrate_events
-from depths.progress import ACHIEVEMENTS, RELICS, award, open_boxes
+from depths.progress import ACHIEVEMENTS, PERKS, RELICS, award, open_boxes
 from depths.rules import Game, W, game_from_dict, game_to_dict
-from depths.screens import box_lines, help_pages, recap_lines, status_lines
+from depths.screens import (
+    box_lines,
+    help_pages,
+    perk_lines,
+    recap_lines,
+    status_lines,
+)
 from tests.helpers import _blank_game, _carve_row
 
 
@@ -262,3 +268,165 @@ def test_split_slime_stays_a_guardian():
 def test_boxes_never_give_a_map():
     """Boxes open as a level starts; a map scroll would give it away."""
     assert 'scroll' not in progress.BRONZE_ROLLS
+
+
+# ---- level-up perks ---------------------------------------------------------
+
+def _perk(g, pid):
+    g.perk_picks += 1
+    progress.take_perk(g, pid)
+
+
+def test_perk_table_and_offers():
+    assert len(PERKS) == 14
+    g = _arena()
+    g.gain_xp(g.xp_next)
+    assert g.level == 2 and g.perk_picks == 1
+    offer = progress.perk_offer(g)
+    assert len(set(offer)) == 3 and progress.perk_offer(g) == offer, \
+        'the offer is rolled once, not on every look'
+    progress.take_perk(g, offer[0])
+    assert g.perks == [offer[0]] and g.perk_picks == 0 and not g.perk_offer
+    # Taken perks aren't offered again, except the repeatable ones.
+    once = [p for p, (_, _, again) in PERKS.items() if not again]
+    g.perks = list(once)
+    for _ in range(20):
+        g.perk_offer = []
+        assert set(progress.perk_offer(g)) == {'brute', 'tough'}
+
+
+def test_stat_perks():
+    g = _arena()
+    dmg, hp, pots, quiet, fov = g.p_dmg, g.max_hp, g.max_potions, g.quiet, \
+        g.fov_radius
+    for pid in ('brute', 'brute', 'tough', 'deep_pockets', 'soft_step',
+                'night_eyes', 'bloodlust'):
+        _perk(g, pid)
+    assert g.p_dmg == dmg + 4 and g.max_hp == hp + 6 and g.hp == hp + 6
+    assert g.max_potions == pots + 2 and g.quiet == quiet + 2
+    assert g.fov_radius == fov + 1 and g.kill_heal == 2
+    assert progress.perk_counts(g)[0] == 'Brute x2'
+
+
+def test_quick_hands_and_the_bandolier():
+    g = _arena()
+    g.p_dmg, daggers = 10, g.max_daggers
+    _perk(g, 'quick_hands')
+    assert g.dagger_dmg() == 8 and g.max_daggers == daggers + 2
+    progress.grant_relic(g, 'bandolier')
+    assert g.dagger_dmg() == 10
+    g2 = _arena()
+    g2.p_dmg = 10
+    progress.grant_relic(g2, 'bandolier')
+    _perk(g2, 'quick_hands')
+    assert g2.dagger_dmg() == 10, 'the Bandolier stays at 100%'
+
+
+def test_cleave_carries_leftover_damage():
+    g = _arena()
+    g.p_dmg = 10
+    _perk(g, 'cleave')
+    first = _monster(g, 'rat', 3, hp=4)
+    g.monsters.append(g._make_monster('rat', 3, 11))
+    g.tiles[11][3] = '.'
+    second = g.monsters[-1]
+    second['awake'], second['hp'], second['max_hp'] = True, 9, 9
+    g.try_move(1, 0)
+    assert first not in g.monsters and second['hp'] == 3, '6 left over'
+
+
+def test_thick_skin_riposte_and_second_wind():
+    g = _arena()
+    _perk(g, 'thick_skin')
+    m = _monster(g, 'orc', 3)
+    hp = g.hp
+    g._hurt_player(m, 'hits')
+    assert g.hp == hp - (m['dmg'] - 1)
+    hp, m['dmg'] = g.hp, 1
+    g._hurt_player(m, 'hits')
+    assert g.hp == hp - 1, 'at least 1'
+    # Riposte: hits back on about 30% of melee hits, never on arrows.
+    g = _arena()
+    _perk(g, 'riposte')
+    m = _monster(g, 'orc', 3, hp=10 ** 6)
+    m['max_hp'] = m['hp']
+    for _ in range(200):
+        g.hp = g.max_hp
+        g._hurt_player(m, 'hits')
+    back = m['max_hp'] - m['hp']
+    assert 0.2 < back / g.p_dmg / 200 < 0.4
+    before = m['hp']
+    for _ in range(50):
+        g.hp = g.max_hp
+        g._hurt_player(m, 'shoots', melee=False)
+    assert m['hp'] == before
+    # Second Wind: 1 HP every 3 turns.
+    g = _arena()
+    _perk(g, 'second_wind')
+    g.hp = 1
+    for _ in range(6):
+        g.end_turn()
+    assert g.hp == 3
+
+
+def test_lucky_apothecary_scavenger():
+    g = _arena()
+    _perk(g, 'lucky')
+    award(g, 'lockpicker')
+    award(g, 'lichslayer')
+    assert g.boxes == ['silver', 'gold']
+    assert any('Silver box earned' in t for t, _ in g.msgs)
+    g = _arena()
+    heal = g.potion_heal()
+    _perk(g, 'apothecary')
+    assert g.potion_heal() == heal * 3 // 2
+    plain, scav = Game(11), Game(11)
+    scav.perks = ['scavenger']
+    plain._gen_level()
+    scav._gen_level()
+    assert len(scav.items) == len(plain.items) + 2   # same seed
+
+
+def test_perk_screens_fit():
+    g = _arena()
+    for pid in PERKS:
+        lines = perk_lines(g, [pid, 'brute', 'quick_hands'])
+        assert all(len(x) < W for x in lines) and len(lines) <= 28
+    g.perks = list(PERKS) + ['brute'] * 5 + ['tough'] * 4
+    g.relics_found = g.relics = list(RELICS)
+    g.achievements = list(ACHIEVEMENTS)
+    for page in help_pages(g):
+        assert all(len(x) < W for x in page) and len(page) <= 29
+    recap = recap_lines(g, 'quit', '2026-12-19')
+    assert any(x.startswith('Perks') and 'Brute x6' in x for x in recap)
+    assert all(len(x) <= W - 2 for x in recap)
+    g.perk_picks = 1
+    offer = list(progress.perk_offer(g))
+    g2 = game_from_dict(game_to_dict(g))
+    assert g2.perks == g.perks and g2.perk_picks == 1
+    assert g2.perk_offer == offer, 'reloading must not reroll the offer'
+
+
+def test_riposte_kill_during_the_monsters_turn():
+    """A riposte can kill the attacker mid-turn and level you up."""
+    g = _arena()
+    _perk(g, 'riposte')
+    g.rng.random = lambda: 0.0                 # every riposte lands
+    m = _monster(g, 'orc', 3, hp=1)
+    g.xp = g.xp_next - 1
+    g.end_turn()
+    assert m not in g.monsters and g.perk_picks == 1
+
+
+def test_cleave_is_no_backstab_and_no_assassin():
+    g = _arena()
+    g.backstab, g.p_dmg = True, 10
+    _perk(g, 'cleave')
+    _monster(g, 'rat', 3, hp=4)                 # awake: plain hit, 6 left over
+    g.tiles[11][3] = '.'
+    orc = g._make_monster('orc', 3, 11)
+    orc['hp'] = orc['max_hp'] = 20
+    g.monsters.append(orc)
+    g.try_move(1, 0)
+    assert orc['hp'] == 14, 'leftover not doubled on a sleeper'
+    assert 'assassin' not in g.achievements

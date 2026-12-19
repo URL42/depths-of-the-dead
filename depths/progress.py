@@ -1,4 +1,4 @@
-"""Achievements, loot boxes and relics: the Dungeon AI's game show.
+"""Achievements, loot boxes, relics and level-up perks.
 
 Pure: no I/O (ARCHITECTURE R1). Everything here works on a `Game` passed in;
 the state itself (achievements, boxes, relics...) lives on the Game. This
@@ -49,6 +49,31 @@ RELICS = {
     'boots': ('Boots of Silence', 'monsters notice you 2 tiles later'),
     'bandolier': ('Bandolier', '+3 dagger slots; daggers do your full Dmg'),
 }
+# id: (name, what it does, repeatable). One pick of three per level-up.
+PERKS = {
+    'brute': ('Brute', '+2 Dmg', True),
+    'tough': ('Tough', '+6 max HP', True),
+    'cleave': ('Cleave', 'a melee kill carries its leftover damage into '
+               'another foe next to you', False),
+    'bloodlust': ('Bloodlust', 'heal 2 HP on every kill', False),
+    'deep_pockets': ('Deep Pockets', '+2 potion slots', False),
+    'quick_hands': ('Quick Hands', 'daggers do 80% of your Dmg (100% with '
+                    'the Bandolier); +2 dagger slots', False),
+    'soft_step': ('Soft Step', 'monsters notice you 2 tiles later', False),
+    'thick_skin': ('Thick Skin', 'every hit on you does 1 less (at least 1)',
+                   False),
+    'riposte': ('Riposte', '30% chance to hit back when a foe hits you in '
+                'melee', False),
+    'second_wind': ('Second Wind', 'regain 1 HP every 3 turns, not 5', False),
+    'night_eyes': ('Night Eyes', '+1 sight and light radius', False),
+    'lucky': ('Lucky', 'achievements give a box one tier better', False),
+    'apothecary': ('Apothecary', 'potions heal 50% more', False),
+    'scavenger': ('Scavenger', '2 extra items on each new level', False),
+}
+PERK_CHOICES = 3
+RIPOSTE_CHANCE = 0.3
+SECOND_WIND_TURNS = 3
+QUICK_HANDS_SHARE = 0.8
 BRONZE_ROLLS = ('potion', 'daggers', 'vigor')  # no map: it would solve the next level
 
 
@@ -63,6 +88,8 @@ def award(g, aid):
         return False
     g.achievements.append(aid)
     tier = ACHIEVEMENTS[aid][1]
+    if 'lucky' in g.perks:
+        tier = TIERS[min(TIERS.index(tier) + 1, len(TIERS) - 1)]
     g.boxes.append(tier)
     g.say("ACHIEVEMENT: %s! %s box earned." % (name(aid), tier.capitalize()),
           'kill')
@@ -208,3 +235,59 @@ def phoenix_save(g):
     g.say("The Phoenix Feather burns up. You rise from the dead!", 'good')
     g.log_event('phoenix')
     return True
+
+
+# ---- level-up perks ---------------------------------------------------------
+
+def perk_pool(g):
+    """Perks you could take now: any you don't have, plus the repeatable."""
+    return [p for p, (_, _, again) in PERKS.items()
+            if again or p not in g.perks]
+
+
+def perk_offer(g):
+    """The perks offered for the next pick, rolled once with g.rng and kept
+    on g.perk_offer until one is taken."""
+    if not g.perk_offer:
+        pool = perk_pool(g)
+        g.perk_offer = g.rng.sample(pool, min(PERK_CHOICES, len(pool)))
+    return g.perk_offer
+
+
+def take_perk(g, pid):
+    """The player picks perk `pid`: apply it, say so and log it."""
+    apply_perk(g, pid)
+    g.compute_fov()                     # Night Eyes widens sight at once
+    g.say("Perk: %s (%s)." % PERKS[pid][:2], 'good')
+    g.log_event('perk', id=pid)
+
+
+def apply_perk(g, pid):
+    """Use one pending pick on perk `pid` and apply what it changes now.
+    The rest (cleave, riposte, ...) are checked where they happen."""
+    g.perks.append(pid)
+    g.perk_picks -= 1
+    g.perk_offer = []
+    if pid == 'brute':
+        g.p_dmg += 2
+    elif pid == 'tough':
+        g.max_hp += 6
+        g.hp += 6
+    elif pid == 'bloodlust':
+        g.kill_heal += 2
+    elif pid == 'deep_pockets':
+        g.max_potions += 2
+    elif pid == 'quick_hands':
+        g.dagger_share = max(g.dagger_share, QUICK_HANDS_SHARE)
+        g.max_daggers += 2
+    elif pid == 'soft_step':
+        g.quiet += 2
+    elif pid == 'night_eyes':
+        g.fov_radius += 1
+
+
+def perk_counts(g):
+    """Perk names in the order first taken, 'Brute x2' for repeats."""
+    return [PERKS[p][0] + ('' if g.perks.count(p) == 1
+                           else ' x%d' % g.perks.count(p))
+            for p in dict.fromkeys(g.perks)]

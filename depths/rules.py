@@ -265,8 +265,12 @@ class Game:
         self.hit_on_depth = False   # for Untouchable
         self.depth_turn0 = 0        # turn you arrived on this depth
         self.depth_kills0 = 0       # kills when you arrived on this depth
-        for _ in range(practice_levels(depth)):   # --depth: catch up
-            self._level_up()
+        self.perks = []             # perk ids taken, repeats included
+        self.perk_picks = 0         # level-ups waiting for a perk pick
+        self.perk_offer = []        # the perks on offer for the next pick
+        for _ in range(practice_levels(depth)):   # --depth: catch up, with
+            self._level_up()                      # random perks
+            progress.apply_perk(self, self.rng.choice(progress.perk_pool(self)))
         self.hp = self.max_hp
         self._gen_level()
         if cls == 'scout':           # a scout knows the first level's layout
@@ -367,6 +371,8 @@ class Game:
 
         n_mon = min(3 + self.depth, 9) * AREA_SCALE
         n_items = self.rng.randint(3 * AREA_SCALE, 5 * AREA_SCALE)
+        if 'scavenger' in self.perks:
+            n_items += 2
         floor_tiles = [(x, y) for y in range(H) for x in range(W)
                        if self.tiles[y][x] == '.' and (x, y) not in occupied
                        and (x, y) not in locked_tiles]
@@ -693,15 +699,17 @@ class Game:
         while self.xp >= self.xp_next:
             self.xp -= self.xp_next
             self._level_up()
-            self.say("You feel stronger! Level %d." % self.level, 'good')
+            self.say("You feel stronger! Level %d: pick a perk." % self.level,
+                     'good')
             self.log_event('level', level=self.level)
 
     def _level_up(self):
+        """+2 max HP and heal 10, and a perk to pick before your next turn."""
         self.level += 1
-        self.max_hp += 4
-        self.p_dmg += 1
+        self.max_hp += 2
         self.hp = min(self.max_hp, self.hp + 10)
         self.xp_next = self.level * 10
+        self.perk_picks += 1
 
     def check_pickup(self):
         here = [it for it in self.items
@@ -804,13 +812,23 @@ class Game:
             return False
         self.potions -= 1
         before = self.hp
-        self.hp = min(self.max_hp, self.hp + potion_heal(self.max_hp))
+        self.hp = min(self.max_hp, self.hp + self.potion_heal())
         self.say("You drink a potion. +%d HP." % (self.hp - before), 'good')
         for it in self.items:   # a slot just freed: grab a potion underfoot
             if it['kind'] == 'potion' and (it['x'], it['y']) == (self.px, self.py):
                 self._pickup(it)
                 break
         return True
+
+    def potion_heal(self):
+        """What a potion heals you (Apothecary: half as much again)."""
+        heal = potion_heal(self.max_hp)
+        return heal * 3 // 2 if 'apothecary' in self.perks else heal
+
+    def regen_turns(self):
+        """You regain 1 HP every this many turns (Second Wind: fewer)."""
+        return progress.SECOND_WIND_TURNS if 'second_wind' in self.perks \
+            else REGEN_TURNS
 
     def throw(self, dx, dy):
         """Throw a dagger up to THROW_RANGE tiles. It hits the first monster
@@ -872,7 +890,7 @@ class Game:
                                        and t != '>')):
             text = ITEM_LOOK[it['kind']]
             if it['kind'] == 'potion':
-                text %= potion_heal(self.max_hp)
+                text %= self.potion_heal()
             elif it['kind'] == 'dagger':
                 text %= self.dagger_dmg()
             on = ' (on the stairs)' if t == '>' else ''
@@ -1048,8 +1066,10 @@ class Game:
     def _hit_monster(self, m, dmg, who='You hit', how='melee'):
         """Player damage to m: flash, reveal, kill + XP, or a slime split.
         how (melee/dagger/bash) goes into the kill event, for achievements."""
-        one_blow = not m['awake'] and m['hp'] == m['max_hp']
-        if self.backstab and not m['awake']:
+        # A cleave's leftover damage is no blow of its own: no backstab,
+        # and it can't earn Assassin.
+        one_blow = not m['awake'] and m['hp'] == m['max_hp'] and how != 'cleave'
+        if self.backstab and not m['awake'] and how != 'cleave':
             dmg *= 2
             who = 'You backstab'
         m['hp'] -= dmg
@@ -1064,6 +1084,9 @@ class Game:
             self.log_event('kill', kind=m['kind'], how=how, one_blow=one_blow,
                            guardian=m.get('guardian', False))
             self.gain_xp(m['xp'])
+            if how in ('melee', 'cleave') and m['hp'] < 0 \
+                    and 'cleave' in self.perks:
+                self._cleave(-m['hp'])
             if MONSTER_TYPES[m['kind']].get('boss'):
                 self.say("The lich's hold on the amulet breaks!", 'good')
                 for it in list(self.items):   # already standing on it?
@@ -1077,6 +1100,15 @@ class Game:
                  % (who, m['kind'], dmg, m['hp'], m['max_hp']))
         if m['splits'] and m['hp'] >= SPLIT_MIN_HP:
             self._split(m)
+
+    def _cleave(self, dmg):
+        """Cleave: a melee kill's leftover damage hits another foe next to
+        you. Its kill can cleave on in turn."""
+        for m in self.monsters:
+            if max(abs(m['x'] - self.px), abs(m['y'] - self.py)) <= 1:
+                self._hit_monster(m, dmg, 'Your swing carries into',
+                                  how='cleave')
+                return
 
     def _split(self, m):
         """Move half of m's HP into a copy on a free neighbouring tile."""
@@ -1103,22 +1135,28 @@ class Game:
         near = max(abs(self.px - m['x']), abs(self.py - m['y'])) <= 1
         return near or self.turns <= m['revealed_until']
 
-    def _hurt_player(self, m, verb):
-        self.hp -= m['dmg']
+    def _hurt_player(self, m, verb, melee=True):
+        dmg = m['dmg']
+        if 'thick_skin' in self.perks:
+            dmg = max(1, dmg - 1)
+        self.hp -= dmg
         self.hit_on_depth = True
         self.killer = m['kind']
         self.flash.add((self.px, self.py))
-        self.say("The %s %s you for %d." % (m['kind'], verb, m['dmg']), 'hurt')
-        if m['dmg'] * 3 >= self.max_hp:          # a third of you in one blow
-            self.log_event('big_hit', kind=m['kind'], dmg=m['dmg'])
+        self.say("The %s %s you for %d." % (m['kind'], verb, dmg), 'hurt')
+        if dmg * 3 >= self.max_hp:               # a third of you in one blow
+            self.log_event('big_hit', kind=m['kind'], dmg=dmg)
         if (MONSTER_TYPES[m['kind']].get('drain') and self.hp > 0
                 and m['hp'] < m['max_hp']):
             # Half the bite: out-hit that and you win the exchange.
-            healed = min(m['dmg'] // 2, m['max_hp'] - m['hp'])
+            healed = min(dmg // 2, m['max_hp'] - m['hp'])
             m['hp'] += healed
             self.say("The %s drinks your blood (+%d HP)." % (m['kind'], healed),
                      'warn')
         progress.phoenix_save(self)
+        if (melee and self.hp > 0 and 'riposte' in self.perks
+                and self.rng.random() < progress.RIPOSTE_CHANCE):
+            self._hit_monster(m, self.p_dmg, 'You riposte', how='riposte')
 
     def _can_walk_to(self, m, dx, dy):
         nx, ny = m['x'] + dx, m['y'] + dy
@@ -1216,7 +1254,7 @@ class Game:
         if aim is not None and not adjacent:
             if (self.px, self.py) in aim and \
                     self._los(self.px, self.py, m['x'], m['y']):
-                self._hurt_player(m, 'shoots')
+                self._hurt_player(m, 'shoots', melee=False)
             else:
                 self.say("An arrow whistles past.")
             return True
@@ -1307,7 +1345,7 @@ class Game:
         self._check_close_call()
         progress.check_state(self)
         self.turns += 1
-        if (self.settings['regen'] and self.turns % REGEN_TURNS == 0
+        if (self.settings['regen'] and self.turns % self.regen_turns() == 0
                 and 0 < self.hp < self.max_hp):
             self.hp += 1
         self.compute_fov()

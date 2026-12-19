@@ -56,7 +56,7 @@ start, and each has one ability on the `a` key with a cooldown.
 | `m` | map overview: the whole level at half height (no turn) |
 | `o` | options |
 | `e` | escape (needs an amulet; asks first) |
-| `?` | help: rules and items, your run (achievements, relics), and monster stats at this depth |
+| `?` | help: rules and items, your run (perks, relics, achievements), and monster stats at this depth |
 | `q` | quit: then `s` saves and quits, `q` quits for good (scored) |
 
 Step onto `>` to go one depth deeper. Monsters get tougher each depth.
@@ -155,6 +155,30 @@ your achievements and relics, and the recap lists them too.
 | Boots of Silence | monsters notice you 2 tiles later |
 | Bandolier | +3 dagger slots; daggers do your full Dmg |
 
+## Levels and perks
+
+Kills give XP. Each level-up gives +2 max HP and heals 10 HP, then you
+**pick one of three perks** before your next turn (press 1, 2 or 3; no
+skipping). Perks you have aren't offered again, except the ones marked
+"again". Help page 2 and the recap list yours.
+
+| Perk | Effect |
+| --- | --- |
+| Brute (again) | +2 Dmg |
+| Tough (again) | +6 max HP |
+| Cleave | a melee kill carries its leftover damage into another foe next to you |
+| Bloodlust | heal 2 HP on every kill |
+| Deep Pockets | +2 potion slots |
+| Quick Hands | daggers do 80% of your Dmg (100% with the Bandolier); +2 dagger slots |
+| Soft Step | monsters notice you 2 tiles later |
+| Thick Skin | every hit on you does 1 less (at least 1) |
+| Riposte | 30% chance to hit back when a foe hits you in melee |
+| Second Wind | regain 1 HP every 3 turns, not 5 |
+| Night Eyes | +1 sight and light radius |
+| Lucky | achievements give a box one tier better |
+| Apothecary | potions heal 50% more |
+| Scavenger | 2 extra items on each new level |
+
 ## Music
 
 A dark chiptune soundtrack, NES-style: square-wave leads, a triangle bass
@@ -203,7 +227,8 @@ to play again. Scores are saved to `~/.depths_scores.json`. Runs started
 with `--seed` are marked `*`. Runs started with `--depth` (for testing a
 deep level without playing down to it) are never recorded. You start
 with the level-ups a run usually has by then (about 1.4 per depth: level
-11 on depth 8, level 23 on depth 17) and full HP, but only starting gear. Add `--seed` to replay the same deep
+11 on depth 8, level 23 on depth 17), each with a perk picked at random,
+and full HP, but only starting gear. Add `--seed` to replay the same deep
 level.
 
 ## Saving
@@ -264,9 +289,10 @@ close calls, lich lairs, amulets). It's also saved as a text file in
 | `depths/storage.py` | files: scores, settings, save slots and recaps |
 | `depths/app.py` | the main loop, menus and prompts |
 | `depths/narrator.py` | the optional LLM narrator; prompts in `depths/prompts/` |
-| `depths/progress.py` | achievements, loot boxes and relics |
+| `depths/progress.py` | achievements, loot boxes, relics and perks |
 | `depths/music.py` | the songs, the chiptune synth and the music player |
 | `tests/` | pytest tests |
+| `tools/balance.py` | a bot that plays seeded runs per class, to compare rule changes (`uv run python tools/balance.py --old`) |
 
 Run the tests with [uv](https://docs.astral.sh/uv/):
 

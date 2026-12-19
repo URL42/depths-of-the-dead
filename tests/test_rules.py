@@ -92,7 +92,10 @@ def test_combat_xp_and_leveling():
     lvl0, dmg_l, hp_l = g.level, g.p_dmg, g.max_hp
     g.gain_xp(1000)
     assert g.level > lvl0, 'no level up from 1000 xp'
-    assert g.p_dmg > dmg_l and g.max_hp > hp_l, 'stats did not improve'
+    gained = g.level - lvl0
+    assert g.max_hp == hp_l + 2 * gained and g.p_dmg == dmg_l, \
+        'a level-up is +2 max HP; Dmg comes from perks now'
+    assert g.perk_picks == gained
     # kill path grants xp
     g2 = _blank_game()
     _carve_row(g2, 10, 1, 20)
@@ -1333,8 +1336,10 @@ def test_start_deeper_is_a_practice_run():
     assert g.depth == 12 and g.practice
     fresh = Game(7, cls='warrior')
     assert g.level == 1 + 15 and fresh.level == 1     # round(1.4 * 11)
-    assert g.max_hp == fresh.max_hp + 4 * 15 and g.hp == g.max_hp
-    assert g.p_dmg == fresh.p_dmg + 15 and g.xp == 0
+    assert len(g.perks) == 15 and g.perk_picks == 0 and not g.perk_offer
+    tough = g.perks.count('tough')
+    assert g.max_hp == fresh.max_hp + 2 * 15 + 6 * tough and g.hp == g.max_hp
+    assert g.xp == 0
     assert any(t == '>' for row in g.tiles for t in row)
     boss = Game(7, depth=BOSS_EVERY)
     assert any(m['kind'] == 'lich' for m in boss.monsters)
