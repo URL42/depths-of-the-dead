@@ -246,3 +246,15 @@ def test_box_screen_shows_after_the_stairs():
     boxes = [s for s in term.screens if s and s[0] == 'LOOT BOXES!']
     assert len(boxes) == 1 and any(x.startswith('GOLD BOX') for x in boxes[0])
     assert g.depth == 2 and not g.opened and not g.boxes
+
+
+def test_loaded_save_follows_your_music_settings():
+    """Music and Volume belong to the player, not to the saved run."""
+    from depths.storage import load_settings, save_settings
+    g = Game(3, cls='warrior')
+    g.settings.update(music=True, volume='high')
+    assert save_menu(g, FakeTerm(['1']), seeded=False) is True
+    save_settings(dict(load_settings(), music=False, volume='low'))
+    loaded, _ = continue_menu(FakeTerm(['1']))
+    assert loaded.settings['music'] is False
+    assert loaded.settings['volume'] == 'low'

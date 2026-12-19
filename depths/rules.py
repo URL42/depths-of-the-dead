@@ -101,12 +101,15 @@ RANDOM_ITEMS = ['potion'] * 3 + ['whetstone'] * 2 + ['charm'] * 2 + \
 
 # Settings. Defaults keep every feature on; see options_menu() for the screen.
 DEFAULT_SETTINGS = {'fog': True, 'difficulty': 'normal',
-                    'slow_orcs': True, 'regen': True, 'narrator': True}
+                    'slow_orcs': True, 'regen': True, 'narrator': True,
+                    'music': True, 'volume': 'medium'}
 SETTING_CHOICES = {'fog': [True, False],
                    'difficulty': ['easy', 'normal', 'hard'],
                    'slow_orcs': [True, False],
                    'regen': [True, False],
-                   'narrator': [True, False]}
+                   'narrator': [True, False],
+                   'music': [True, False],
+                   'volume': ['low', 'medium', 'high']}
 # Only these change the game itself, so only these mark a run as custom.
 GAMEPLAY_SETTINGS = ('fog', 'difficulty', 'slow_orcs', 'regen')
 DIFFICULTY_SCALE = {'easy': 0.75, 'normal': 1.0, 'hard': 1.25}
@@ -378,7 +381,7 @@ class Game:
             if (x, y) in occupied:
                 continue
             occupied.add((x, y))
-            kind = self.rng.choice(RANDOM_ITEMS)
+            kind = self._random_item()
             self.items.append({'kind': kind, 'x': x, 'y': y})
             placed += 1
 
@@ -493,7 +496,7 @@ class Game:
             for d in doors:
                 self.lock_doors.append((d, len(self.locked_areas) - 1))
             for lx, ly in rng.sample(sorted(inside), rng.randint(1, 2)):
-                self.items.append({'kind': rng.choice(RANDOM_ITEMS),
+                self.items.append({'kind': self._random_item(),
                                    'x': lx, 'y': ly})
                 occupied.add((lx, ly))
             locked += 1
@@ -518,7 +521,7 @@ class Game:
         n_items, n_guards = rng.randint(3, 4), rng.randint(2, 3)
         for i, (x, y) in enumerate(spots[:n_items]):
             kind = rng.choice(['whetstone', 'charm']) if i == 0 \
-                else rng.choice(RANDOM_ITEMS)
+                else self._random_item()
             self.items.append({'kind': kind, 'x': x, 'y': y})
             occupied.add((x, y))
         for x, y in spots[n_items:n_items + n_guards]:
@@ -544,6 +547,14 @@ class Game:
         while y != y2:
             y += sign(y2 - y)
             self.tiles[y][x] = '.'
+
+    def _random_item(self):
+        """A random floor item. At most one map scroll per level: once one
+        is on the floor, a scroll roll is rerolled."""
+        pool = RANDOM_ITEMS
+        if any(it['kind'] == 'scroll' for it in self.items):
+            pool = [k for k in RANDOM_ITEMS if k != 'scroll']
+        return self.rng.choice(pool)
 
     def _pick_kind(self):
         return self.rng.choice(kinds_at(self.depth))

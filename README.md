@@ -105,7 +105,7 @@ drawn dim. You regain 1 HP every 5 turns.
 | `/` | whetstone | +1 damage, permanent |
 | `*` | charm | +2 max HP, permanent |
 | `)` | dagger | carry up to 5; `t` throws one for 60% of your Dmg (rounded, at least 1); pick it back up |
-| `?` | map scroll | rare: maps the level's walls, doors and stairs, shows all its loot, and shows its monsters for 20 turns. Floor dots still mark only where you've been |
+| `?` | map scroll | rare, at most one per level: maps the level's walls, doors and stairs, shows all its loot, and shows its monsters for 20 turns. Floor dots still mark only where you've been |
 | `-` | key | opens one locked room or vault on this level; crumbles if you leave |
 | `"` | amulet | every 8 depths: kill the lich, take it, then escape or go deeper |
 
@@ -116,7 +116,8 @@ it awards an **achievement** (once per run), and each one earns a **loot
 box**: bronze, silver or gold. Boxes show in the pack as `B` and open when
 you take the stairs.
 
-- **Bronze:** a potion, 2 daggers, a map scroll (read at once) or +1 max HP.
+- **Bronze:** a potion, 2 daggers or +1 max HP. Never a map scroll: boxes
+  open as you arrive, so a map would give the whole level away.
 - **Silver:** a whetstone or a charm, plus a bronze roll.
 - **Gold:** a **relic**, found nowhere else. You get each relic at most once
   per run.
@@ -153,6 +154,27 @@ your achievements and relics, and the recap lists them too.
 | Boots of Silence | monsters notice you 2 tiles later |
 | Bandolier | +3 dagger slots; daggers do your full Dmg |
 
+## Music
+
+A dark chiptune soundtrack, NES-style: square-wave leads, a triangle bass
+and noise drums.
+
+| Track | Plays |
+| --- | --- |
+| Title | on the title, class and intro screens |
+| Depths I / II / III | depths 1-8, 9-16 and 17+: the same theme, faster and darker each tier |
+| Lich | on a boss depth while the lich lives |
+| Danger | a heartbeat when you drop to 25% HP, until you're back above 50% |
+
+The music cuts out when the run ends. The game writes the tracks itself
+from note lists in `depths/music.py`, using only the standard library. It
+caches them in `~/.depths_music/` and plays them with your system's audio
+player: `afplay` on macOS, `paplay` or `aplay` on Linux, `winsound` on
+Windows. With no player it's silent and plays the same. Turn it off or
+change the volume in Options (volume works with `afplay` and `paplay`
+only). Music and Volume belong to you, not to a saved run. To hear every track, run
+`python3 -m depths.music`, or add track names to hear just those.
+
 ## Options
 
 Press `o` in the game. Settings are saved to `~/.depths_settings.json`.
@@ -164,8 +186,11 @@ Press `o` in the game. Settings are saved to `~/.depths_settings.json`.
 | Slow orcs | on | orcs move every other turn |
 | HP regen | on | regain 1 HP every 5 turns |
 | Narrator | on | The Dungeon AI's comments and answers (needs setup, see below) |
+| Music | on | the chiptune soundtrack |
+| Volume | medium | low / medium / high |
 
-A run that uses any non-default setting is marked `+` in the high scores.
+A run that uses any non-default game setting (not the narrator, music or
+volume) is marked `+` in the high scores.
 
 Scores from before the map grew (December 2026) are lower: the bigger map has
 twice the monsters per depth, so new runs earn about twice the XP and score.
@@ -234,6 +259,8 @@ close calls, lich lairs, amulets). It's also saved as a text file in
 | `depths/storage.py` | files: scores, settings, save slots and recaps |
 | `depths/app.py` | the main loop, menus and prompts |
 | `depths/narrator.py` | the optional LLM narrator; prompts in `depths/prompts/` |
+| `depths/progress.py` | achievements, loot boxes and relics |
+| `depths/music.py` | the songs, the chiptune synth and the music player |
 | `tests/` | pytest tests |
 
 Run the tests with [uv](https://docs.astral.sh/uv/):

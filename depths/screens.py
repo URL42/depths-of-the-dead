@@ -396,6 +396,8 @@ OPTIONS = [   # (setting key, label, what it does)
     ('slow_orcs', 'Slow orcs', 'orcs move every other turn'),
     ('regen', 'HP regen', '1 HP every %d turns' % REGEN_TURNS),
     ('narrator', 'Narrator', 'Dungeon AI comments and answers /'),
+    ('music', 'Music', 'chiptune soundtrack'),
+    ('volume', 'Volume', 'music volume'),
 ]
 
 
@@ -418,8 +420,8 @@ def options_lines(settings, cursor, notes=None):
         '',
         'Settings are saved for future runs. Difficulty and slow orcs',
         'apply to monsters from the next depth on. * = not the default;',
-        'a run with a non-default game setting (not the narrator) is',
-        'marked + in the high scores.',
+        'a run with a non-default game setting (not narrator or music)',
+        'is marked + in the high scores.',
     ]
     return lines
 

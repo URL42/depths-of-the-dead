@@ -257,3 +257,8 @@ def test_split_slime_stays_a_guardian():
     m['max_hp'], m['guardian'] = 12, True
     g.try_move(1, 0)
     assert len(g.monsters) == 2 and all(x['guardian'] for x in g.monsters)
+
+
+def test_boxes_never_give_a_map():
+    """Boxes open as a level starts; a map scroll would give it away."""
+    assert 'scroll' not in progress.BRONZE_ROLLS

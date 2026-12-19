@@ -9,6 +9,7 @@ import random
 import sys
 import time
 
+from .music import Player, track_for
 from .narrator import (
     MAJOR,
     NAME,
@@ -170,9 +171,9 @@ def ask_flow(game, term, narrator):
     term.wait_key()
 
 
-def play(game, term, seeded=False, narrator=None):
+def play(game, term, seeded=False, narrator=None, music=None):
     """Run turns until the run ends. Returns 'won', 'died', 'quit' or
-    'saved'."""
+    'saved'. music: a music.Player, kept on the track for the moment."""
     log_seen = len(game.log)
     killed = {e['kind'] for e in game.log if e['what'] == 'kill'}
     if narrator is not None:
@@ -183,6 +184,8 @@ def play(game, term, seeded=False, narrator=None):
     while True:
         if narrator is not None:
             deliver(game, narrator)
+        if music is not None:
+            music.play(track_for(game, music.current), game.settings)
         term.render(game)
         if game.escaped:
             return 'won'
@@ -226,7 +229,7 @@ def play(game, term, seeded=False, narrator=None):
             continue
         if key == 'o':
             options_menu(game.settings, term, game.set_setting,
-                         narrator_notes(narrator))
+                         option_notes(narrator, music), music)
             sys.stdout.write('\x1b[2J')
             continue
         acted = False
@@ -321,6 +324,9 @@ def continue_menu(term):
         except (OSError, ValueError, KeyError, TypeError):
             continue                     # shows as unreadable; never crashes
         delete_slot(n)                   # consumed: no reloading a bad fight
+        current = load_settings()        # sound is per player, not per run
+        for key in ('music', 'volume'):
+            game.settings[key] = current[key]
         game.say("Welcome back. The dead remember you.", 'warn')
         return game, seeded
 
@@ -371,13 +377,20 @@ def throw_prompt(game, term):
     return False
 
 
-def narrator_notes(narrator):
-    return None if narrator else {'narrator': 'not set up (see the README)'}
+def option_notes(narrator, music):
+    """Option descriptions to replace when a feature can't work here."""
+    notes = {}
+    if not narrator:
+        notes['narrator'] = 'not set up (see the README)'
+    if music is not None and music.kind is None:
+        notes['music'] = 'no audio player found'
+    return notes or None
 
 
-def options_menu(settings, term, apply=None, notes=None):
+def options_menu(settings, term, apply=None, notes=None, music=None):
     """Change settings; each change is saved. In a game, `apply` (the
-    game's set_setting) makes it take effect at once."""
+    game's set_setting) makes it take effect at once. Music and volume
+    changes reach the music player at once too."""
     cursor = 0
     while True:
         term.render_help(options_lines(settings, cursor, notes))
@@ -398,6 +411,8 @@ def options_menu(settings, term, apply=None, notes=None):
             else:
                 settings[key] = new
             save_settings(settings)
+            if music is not None:
+                music.play(music.current, settings)
 
 
 def look_mode(game, term):
@@ -446,8 +461,11 @@ def get_eulogy(game, term, narrator, lines):
     return canned_eulogy() or None
 
 
-def game_over(game, term, outcome, seeded, narrator=None):
-    """Record the run, show the summary. Returns True to play again."""
+def game_over(game, term, outcome, seeded, narrator=None, music=None):
+    """Record the run, show the summary. Returns True to play again. The
+    music stops: the silence after it cuts out is the death knell."""
+    if music is not None:
+        music.stop()
     if outcome == 'won':
         cause = 'escaped, %d amulet%s' % (
             game.amulets, '' if game.amulets == 1 else 's')
@@ -478,7 +496,7 @@ def game_over(game, term, outcome, seeded, narrator=None):
 
 
 def run_games(term, args, settings, cls, game=None, seeded=False,
-              narrator=None):
+              narrator=None, music=None):
     """Play runs until the player stops (r on the game-over screen plays
     again with the same class). Starts with `game` if given (a loaded
     save). Returns the settings, which options may have changed."""
@@ -489,9 +507,9 @@ def run_games(term, args, settings, cls, game=None, seeded=False,
             game = Game(seed, settings, cls)
         sys.stdout.write('\x1b[?25l\x1b[2J')
         sys.stdout.flush()
-        outcome = play(game, term, seeded, narrator)
+        outcome = play(game, term, seeded, narrator, music)
         stop = outcome == 'saved' or \
-            not game_over(game, term, outcome, seeded, narrator)
+            not game_over(game, term, outcome, seeded, narrator, music)
         # In-game option changes were saved to the settings file; a loaded
         # save's own settings stay with that save.
         settings = load_settings()
@@ -535,9 +553,12 @@ def main():
 
     settings = load_settings()
     narrator = make_narrator()
+    music = Player()
+    music.prebuild()
     term = Terminal()
     try:
         while True:                      # the title screen
+            music.play('title', settings)
             term.render_title()
             k = term.wait_key()
             if k in ('q', 'esc'):
@@ -554,14 +575,15 @@ def main():
                 term.wait_key()
                 continue
             if k == 'o':
-                options_menu(settings, term, notes=narrator_notes(narrator))
+                options_menu(settings, term, notes=option_notes(narrator, music),
+                             music=music)
                 continue
             if k == 'c':
                 loaded = continue_menu(term)
                 if loaded:
                     game, was_seeded = loaded
                     settings = run_games(term, args, settings, game.cls,
-                                         game, was_seeded, narrator)
+                                         game, was_seeded, narrator, music)
                 continue
             if k != 'n':
                 continue
@@ -571,8 +593,9 @@ def main():
             term.render_help(intro_lines(cls))
             term.wait_key()
             settings = run_games(term, args, settings, cls,
-                                 narrator=narrator)
+                                 narrator=narrator, music=music)
     except KeyboardInterrupt:
         pass
     finally:
+        music.stop()
         term.close()

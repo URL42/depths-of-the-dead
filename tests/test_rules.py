@@ -1315,3 +1315,14 @@ def test_dagger_does_60_percent():
     g.daggers = 1
     assert g.throw(1, 0)
     assert m['hp'] == 41
+
+
+def test_at_most_one_map_scroll_per_level():
+    from depths.rules import Game
+    for seed in range(1, 80):
+        g = Game(seed)
+        for depth in (1, 3, 6):
+            g.depth = depth
+            g._gen_level()
+            n = sum(1 for it in g.items if it['kind'] == 'scroll')
+            assert n <= 1, (seed, depth, n)

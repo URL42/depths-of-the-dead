@@ -49,7 +49,7 @@ RELICS = {
     'boots': ('Boots of Silence', 'monsters notice you 2 tiles later'),
     'bandolier': ('Bandolier', '+3 dagger slots; daggers do your full Dmg'),
 }
-BRONZE_ROLLS = ('potion', 'daggers', 'scroll', 'vigor')
+BRONZE_ROLLS = ('potion', 'daggers', 'vigor')  # no map: it would solve the next level
 
 
 def name(aid):
@@ -140,9 +140,6 @@ def _bronze(g):
         g.daggers += room
         _drop(g, 'dagger', 2 - room)
         return '2 daggers' + ('' if room == 2 else ' (some at your feet)')
-    if roll == 'scroll':
-        g._reveal_layout(detect=True)
-        return 'a map scroll, read at once: this level is mapped'
     g.max_hp += 1
     g.hp += 1
     return '+1 max HP'
