@@ -1326,3 +1326,14 @@ def test_at_most_one_map_scroll_per_level():
             g._gen_level()
             n = sum(1 for it in g.items if it['kind'] == 'scroll')
             assert n <= 1, (seed, depth, n)
+
+
+def test_start_deeper_is_a_practice_run():
+    g = Game(7, cls='warrior', depth=12)
+    assert g.depth == 12 and g.level == 1 and g.practice
+    assert any(t == '>' for row in g.tiles for t in row)
+    boss = Game(7, depth=BOSS_EVERY)
+    assert any(m['kind'] == 'lich' for m in boss.monsters)
+    assert not Game(7).practice
+    from depths.rules import game_from_dict, game_to_dict
+    assert game_from_dict(game_to_dict(g)).practice

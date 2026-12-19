@@ -258,3 +258,25 @@ def test_loaded_save_follows_your_music_settings():
     loaded, _ = continue_menu(FakeTerm(['1']))
     assert loaded.settings['music'] is False
     assert loaded.settings['volume'] == 'low'
+
+
+def test_practice_run_never_reaches_the_high_scores():
+    from depths.app import game_over
+    from depths.storage import load_scores
+
+    class Term(FakeTerm):
+        def drain(self):
+            pass
+
+        def render_recap(self, lines, footer):
+            pass
+
+        def render_summary(self, entry, table, rank, error):
+            self.summary = (entry, rank)
+
+    g = Game(5, cls='warrior', depth=9)
+    g.score, g.hp, g.killer = 500, 0, 'orc'
+    term = Term(['x', 'q'])
+    assert game_over(g, term, 'quit', seeded=False) is False
+    assert load_scores() == []
+    assert term.summary[0]['practice'] and term.summary[1] is None

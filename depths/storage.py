@@ -28,6 +28,7 @@ def make_entry(game, cause, seeded):
     return {'score': game.score, 'depth': game.depth, 'level': game.level,
             'kills': game.kills, 'cause': cause, 'seed': game.seed,
             'seeded': seeded, 'custom': game.custom, 'cls': game.cls,
+            'practice': game.practice,
             'date': time.strftime('%Y-%m-%d')}
 
 

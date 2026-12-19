@@ -187,7 +187,7 @@ def potion_heal(max_hp):
 class Game:
     """All game rules. Deterministic given a seed. Contains zero I/O."""
 
-    def __init__(self, seed, settings=None, cls=None):
+    def __init__(self, seed, settings=None, cls=None, depth=1):
         self.cls = cls
         c = CLASSES[cls] if cls else BASELINE
         self.settings = dict(DEFAULT_SETTINGS)
@@ -198,7 +198,8 @@ class Game:
         self.custom = is_custom(self.settings)
         self.seed = seed
         self.rng = random.Random(seed)
-        self.depth = 1
+        self.depth = depth
+        self.practice = depth > 1      # started deeper (--depth): no score
         self.level = 1
         self.xp = 0
         self.xp_next = 10

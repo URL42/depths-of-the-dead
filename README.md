@@ -23,6 +23,7 @@ You hit the rat for 5 (1/6 left).
 ```sh
 python3 game.py              # new random dungeon
 python3 game.py --seed 4242  # replay a specific dungeon
+python3 game.py --depth 12   # practice from depth 12 (not scored)
 ```
 
 Needs Python 3.9+ (standard library only) and a terminal of at least 64×30
@@ -199,7 +200,10 @@ twice the monsters per depth, so new runs earn about twice the XP and score.
 
 The game-over screen (win, death or quit) shows your top 10 runs. Press `r`
 to play again. Scores are saved to `~/.depths_scores.json`. Runs started
-with `--seed` are marked `*`.
+with `--seed` are marked `*`. Runs started with `--depth` (for testing a
+deep level without playing down to it) start as a fresh level-1
+character and are never recorded. Add `--seed` to replay the same deep
+level.
 
 ## Saving
 

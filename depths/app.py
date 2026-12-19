@@ -478,7 +478,10 @@ def game_over(game, term, outcome, seeded, narrator=None, music=None):
     else:
         return False      # quit before scoring anything: not worth a record
     entry = make_entry(game, cause, seeded)
-    table, rank, error = record_run(entry)
+    if game.practice:                    # a --depth run never makes the table
+        table, rank, error = read_scores(), None, None
+    else:
+        table, rank, error = record_run(entry)
     lines = recap_lines(game, cause, entry['date'])
     term.drain()
     eulogy = get_eulogy(game, term, narrator, lines)
@@ -495,6 +498,14 @@ def game_over(game, term, outcome, seeded, narrator=None, music=None):
     return term.wait_key(allowed={'r', 'q'}) == 'r'
 
 
+def read_scores():
+    """The high-score table, or an empty one if it can't be read."""
+    try:
+        return load_scores()
+    except OSError:
+        return []
+
+
 def run_games(term, args, settings, cls, game=None, seeded=False,
               narrator=None, music=None):
     """Play runs until the player stops (r on the game-over screen plays
@@ -504,7 +515,7 @@ def run_games(term, args, settings, cls, game=None, seeded=False,
         if game is None:
             seeded = args.seed is not None
             seed = args.seed if seeded else random.randrange(1, 10 ** 6)
-            game = Game(seed, settings, cls)
+            game = Game(seed, settings, cls, args.depth)
         sys.stdout.write('\x1b[?25l\x1b[2J')
         sys.stdout.flush()
         outcome = play(game, term, seeded, narrator, music)
@@ -541,11 +552,24 @@ def seed_arg(text):
     return n
 
 
+def depth_arg(text):
+    """argparse type for --depth: a practice start, 1 to 99."""
+    try:
+        n = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError('depth must be a whole number')
+    if not 1 <= n <= 99:
+        raise argparse.ArgumentTypeError('depth must be 1 to 99')
+    return n
+
+
 def main():
     ap = argparse.ArgumentParser(
         description='Depths of the Dead, a terminal roguelike.')
     ap.add_argument('--seed', type=seed_arg, metavar='1-999999',
                     help='play a specific dungeon (scored as a seeded run)')
+    ap.add_argument('--depth', type=depth_arg, default=1, metavar='1-99',
+                    help='start on this depth, for testing (not scored)')
     args = ap.parse_args()
     problem = terminal_problem()
     if problem:
@@ -564,10 +588,7 @@ def main():
             if k in ('q', 'esc'):
                 return
             if k == 'h':
-                try:
-                    table = load_scores()
-                except OSError:
-                    table = []
+                table = read_scores()
                 term.render_help(['HIGH SCORES', '']
                                  + scores_lines(table)
                                  + ['', '* seeded  + custom settings',

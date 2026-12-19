@@ -837,7 +837,9 @@ class Terminal:
             if rank is not None and i == rank + 1:
                 line = fg(COL_HIGHLIGHT) + line + '\x1b[0m'
             out.append(line + '\n')
-        if rank is None:
+        if entry.get('practice'):
+            out.append('  A practice run (--depth): not recorded.\n')
+        elif rank is None:
             out.append("  This run didn't make the top %d.\n" % MAX_SCORES)
         if error:
             out.append('  Could not save scores: %s\n' % error[:48])
